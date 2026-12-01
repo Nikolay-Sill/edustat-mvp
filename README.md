@@ -77,7 +77,7 @@ docker compose up -d db
 cd backend
 python -m venv .venv
 .venv/Scripts/activate          # Linux/macOS: source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"          # для обучения модели (этап 3): pip install -e ".[dev,ml]"
 cp .env.example .env            # необязательно: значения по умолчанию совпадают с docker-compose.yml
 
 # 3. Справочники и 30 демо-студентов (повторный запуск не создаёт дублей)
@@ -87,17 +87,23 @@ python -m scripts.seed
 python -m scripts.prepare_oulad       # подмножество DDD-2013J, DDD-2014J, AAA-2014J → data/interim
 python -m scripts.import_contingent   # студенты (синтетические ФИО) и группы из OULAD
 
-# 5. API: Swagger UI — http://localhost:8000/docs
+# 5. Модель прогноза (этап 3): обучение и замер качества — в ноутбуке, затем регистрация версии
+jupyter nbconvert --to notebook --execute --inplace ../ml/notebooks/train.ipynb   # ~1 мин
+python -m scripts.register_model      # analytics.model_version; --activate — только при ROC-AUC ≥ 0,80
+
+# 6. API: Swagger UI — http://localhost:8000/docs
 uvicorn app.main:app --reload
 # Синхронизация: POST /api/v1/sync-jobs {"lms_source": "oulad"} → 202, журнал — GET /api/v1/sync-jobs
 
-# 6. Тесты: создают отдельную базу edustat_test и прогоняют на ней миграции
+# 7. Тесты: создают отдельную базу edustat_test и прогоняют на ней миграции
 pytest
 ```
 
 Миграции из `db/migrations` применяются автоматически только при создании тома БД.
-Если база уже была создана на этапе 1, примените V3 вручную:
-`docker compose exec -T db psql -U edustat -d edustat -f - < db/migrations/V3__sync_extensions.sql`.
+Если база уже была создана раньше, примените новые миграции вручную, например:
+`docker compose exec -T db psql -U edustat -d edustat -f - < db/migrations/V4__assessment_plan.sql`.
+После V4 один раз выполните полную синхронизацию (`POST /sync-jobs` с `"updated_from": "2020-01-01T00:00:00Z"`):
+она загрузит план контроля и свяжет с ним уже загруженные оценки.
 
 Если порт 55432 занят, задайте другой: `EDUSTAT_DB_PORT=55433 docker compose up -d db`
 и тот же порт в `EDUSTAT_DATABASE_URL` / `EDUSTAT_TEST_DATABASE_URL` в `backend/.env`.
@@ -113,5 +119,13 @@ pytest
 
 Даты OULAD — дни от начала курса; они переводятся в реальные даты от начала семестра
 (`EDUSTAT_PRESENTATION_START`), а «сегодня» для исторических данных задаёт
-`EDUSTAT_SIMULATION_DATE` (по умолчанию 2026-11-30, 90-й день семестра). Подробнее —
-`docs/deviations.md`, пп. 2–9.
+`EDUSTAT_SIMULATION_DATE` (по умолчанию 2026-10-30, 60-й день семестра — дата среза модели).
+Подробнее — `docs/deviations.md`, пп. 2–9, 12–13.
+
+## Модель прогноза (этап 3)
+
+Признаки — метрики FR-06 из `backend/app/analytics/features.py`: один код для ноутбука обучения и
+для сервиса. Обучение — на презентациях OULAD 2013, проверка — на 2014, признаки по первым 60 дням
+курса. Результат на отложенной выборке: ROC-AUC 0,7996, recall для HIGH 0,532 — **NFR-16 не выполнено**,
+версия `catboost-1.0` зарегистрирована неактивной (NFR-17). Разбор — в выводе ноутбука
+`ml/notebooks/train.ipynb` и в `docs/deviations.md`, п. 14.

@@ -1,0 +1,180 @@
+{
+  "algorithm": "catboost",
+  "version": "1.0",
+  "trained_at": "2026-12-01T20:45:59+00:00",
+  "cutoff_days": 60,
+  "features": [
+    "avg_score_pct",
+    "submitted_share",
+    "missed_assignments",
+    "actions_7d",
+    "actions_14d",
+    "active_days_14d",
+    "activity_drop_14d",
+    "actions_total",
+    "days_since_last_activity"
+  ],
+  "high_threshold": 0.6,
+  "train": {
+    "presentations": [
+      "AAA-2013J",
+      "BBB-2013B",
+      "BBB-2013J",
+      "DDD-2013B",
+      "DDD-2013J",
+      "EEE-2013J",
+      "FFF-2013B",
+      "FFF-2013J",
+      "GGG-2013J"
+    ],
+    "pairs": 11369
+  },
+  "test": {
+    "presentations": [
+      "AAA-2014J",
+      "BBB-2014B",
+      "BBB-2014J",
+      "CCC-2014B",
+      "CCC-2014J",
+      "DDD-2014B",
+      "DDD-2014J",
+      "EEE-2014B",
+      "EEE-2014J",
+      "FFF-2014B",
+      "FFF-2014J",
+      "GGG-2014B",
+      "GGG-2014J"
+    ],
+    "pairs": 15026
+  },
+  "catboost": {
+    "loss_function": "Logloss",
+    "eval_metric": "AUC",
+    "learning_rate": 0.05,
+    "depth": 6,
+    "random_seed": 42,
+    "iterations": 54
+  },
+  "metrics_test": {
+    "n": 15026,
+    "positive_rate": 0.4134,
+    "roc_auc": 0.7996,
+    "recall_high": 0.5316,
+    "precision_high": 0.753,
+    "level_share": {
+      "LOW": 0.3915,
+      "MEDIUM": 0.3167,
+      "HIGH": 0.2918
+    }
+  },
+  "baseline_logreg_test": {
+    "n": 15026,
+    "positive_rate": 0.4134,
+    "roc_auc": 0.7886,
+    "recall_high": 0.4934,
+    "precision_high": 0.7472,
+    "level_share": {
+      "LOW": 0.4379,
+      "MEDIUM": 0.2891,
+      "HIGH": 0.273
+    }
+  },
+  "metrics_by_course": {
+    "AAA-2014J": {
+      "пар": 340,
+      "доля Fail/Withdrawn": 0.2559,
+      "ROC-AUC": 0.7514,
+      "recall HIGH": 0.6437,
+      "precision HIGH": 0.4628
+    },
+    "BBB-2014B": {
+      "пар": 1247,
+      "доля Fail/Withdrawn": 0.417,
+      "ROC-AUC": 0.7795,
+      "recall HIGH": 0.4154,
+      "precision HIGH": 0.9038
+    },
+    "BBB-2014J": {
+      "пар": 1742,
+      "доля Fail/Withdrawn": 0.3387,
+      "ROC-AUC": 0.7201,
+      "recall HIGH": 0.6458,
+      "precision HIGH": 0.4389
+    },
+    "CCC-2014B": {
+      "пар": 1352,
+      "доля Fail/Withdrawn": 0.5096,
+      "ROC-AUC": 0.8511,
+      "recall HIGH": 0.7605,
+      "precision HIGH": 0.788
+    },
+    "CCC-2014J": {
+      "пар": 1868,
+      "доля Fail/Withdrawn": 0.4566,
+      "ROC-AUC": 0.8114,
+      "recall HIGH": 0.619,
+      "precision HIGH": 0.7845
+    },
+    "DDD-2014B": {
+      "пар": 966,
+      "доля Fail/Withdrawn": 0.5052,
+      "ROC-AUC": 0.8536,
+      "recall HIGH": 0.6291,
+      "precision HIGH": 0.8746
+    },
+    "DDD-2014J": {
+      "пар": 1410,
+      "доля Fail/Withdrawn": 0.4383,
+      "ROC-AUC": 0.8157,
+      "recall HIGH": 0.4434,
+      "precision HIGH": 0.8616
+    },
+    "EEE-2014B": {
+      "пар": 586,
+      "доля Fail/Withdrawn": 0.3908,
+      "ROC-AUC": 0.8478,
+      "recall HIGH": 0.4367,
+      "precision HIGH": 0.9434
+    },
+    "EEE-2014J": {
+      "пар": 995,
+      "доля Fail/Withdrawn": 0.3126,
+      "ROC-AUC": 0.8376,
+      "recall HIGH": 0.4309,
+      "precision HIGH": 0.8874
+    },
+    "FFF-2014B": {
+      "пар": 1250,
+      "доля Fail/Withdrawn": 0.4768,
+      "ROC-AUC": 0.8463,
+      "recall HIGH": 0.4748,
+      "precision HIGH": 0.9159
+    },
+    "FFF-2014J": {
+      "пар": 1783,
+      "доля Fail/Withdrawn": 0.3735,
+      "ROC-AUC": 0.8504,
+      "recall HIGH": 0.4505,
+      "precision HIGH": 0.9009
+    },
+    "GGG-2014B": {
+      "пар": 790,
+      "доля Fail/Withdrawn": 0.3949,
+      "ROC-AUC": 0.7404,
+      "recall HIGH": 0.3429,
+      "precision HIGH": 0.7643
+    },
+    "GGG-2014J": {
+      "пар": 697,
+      "доля Fail/Withdrawn": 0.363,
+      "ROC-AUC": 0.7844,
+      "recall HIGH": 0.3636,
+      "precision HIGH": 0.8288
+    }
+  },
+  "nfr16": {
+    "roc_auc_target": 0.8,
+    "recall_high_target": 0.75,
+    "met": false
+  }
+}
