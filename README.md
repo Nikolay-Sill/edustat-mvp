@@ -83,12 +83,21 @@ cp .env.example .env            # необязательно: значения �
 # 3. Справочники и 30 демо-студентов (повторный запуск не создаёт дублей)
 python -m scripts.seed
 
-# 4. API: Swagger UI — http://localhost:8000/docs
-uvicorn app.main:app --reload
+# 4. Данные «LMS» (этап 2): CSV OULAD лежат в data/raw/archive
+python -m scripts.prepare_oulad       # подмножество DDD-2013J, DDD-2014J, AAA-2014J → data/interim
+python -m scripts.import_contingent   # студенты (синтетические ФИО) и группы из OULAD
 
-# 5. Тесты: создают отдельную базу edustat_test и прогоняют на ней миграции
+# 5. API: Swagger UI — http://localhost:8000/docs
+uvicorn app.main:app --reload
+# Синхронизация: POST /api/v1/sync-jobs {"lms_source": "oulad"} → 202, журнал — GET /api/v1/sync-jobs
+
+# 6. Тесты: создают отдельную базу edustat_test и прогоняют на ней миграции
 pytest
 ```
+
+Миграции из `db/migrations` применяются автоматически только при создании тома БД.
+Если база уже была создана на этапе 1, примените V3 вручную:
+`docker compose exec -T db psql -U edustat -d edustat -f - < db/migrations/V3__sync_extensions.sql`.
 
 Если порт 55432 занят, задайте другой: `EDUSTAT_DB_PORT=55433 docker compose up -d db`
 и тот же порт в `EDUSTAT_DATABASE_URL` / `EDUSTAT_TEST_DATABASE_URL` в `backend/.env`.
@@ -101,3 +110,8 @@ pytest
 Используется открытый датасет **OULAD** (Open University Learning Analytics Dataset,
 лицензия CC BY 4.0). Персональные данные в нём обезличены; ФИО и e-mail для интерфейса
 генерируются синтетически. Сопоставление таблиц — в `ROADMAP.md`, этап 2.
+
+Даты OULAD — дни от начала курса; они переводятся в реальные даты от начала семестра
+(`EDUSTAT_PRESENTATION_START`), а «сегодня» для исторических данных задаёт
+`EDUSTAT_SIMULATION_DATE` (по умолчанию 2026-11-30, 90-й день семестра). Подробнее —
+`docs/deviations.md`, пп. 2–9.

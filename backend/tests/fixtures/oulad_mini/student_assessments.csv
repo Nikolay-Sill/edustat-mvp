@@ -1,0 +1,5 @@
+course,id_assessment,id_student,date_submitted,is_banked,score
+DDD-2014J,1,1001,9,0,75
+DDD-2014J,1,1002,11,0,
+DDD-2014J,2,1001,19,0,120
+DDD-2014J,2,1002,30,0,60

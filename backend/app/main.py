@@ -8,6 +8,7 @@ from fastapi.openapi.utils import get_openapi
 from app.academic.router import router as academic_router
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
+from app.integration.router import router as integration_router
 
 
 def create_app() -> FastAPI:
@@ -24,6 +25,7 @@ def create_app() -> FastAPI:
     )
     register_error_handlers(app)
     app.include_router(academic_router, prefix=settings.api_prefix)
+    app.include_router(integration_router, prefix=settings.api_prefix)
     app.openapi = lambda: _openapi_without_422(app)
     return app
 

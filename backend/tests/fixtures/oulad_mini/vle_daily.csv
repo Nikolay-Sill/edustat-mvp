@@ -1,0 +1,9 @@
+course,date,id_student,id_site,activity_type,sum_click
+DDD-2014J,-3,1001,500,homepage,2
+DDD-2014J,5,1001,501,oucontent,4
+DDD-2014J,5,1002,502,forumng,1
+ZZZ-2014J,6,1003,600,homepage,1
+DDD-2014J,12,1002,503,quiz,3
+DDD-2014J,15,1001,504,hologram,1
+DDD-2014J,18,9999,500,homepage,1
+DDD-2014J,25,1001,500,homepage,5

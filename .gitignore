@@ -6,6 +6,7 @@ node_modules/
 dist/
 data/raw/*
 !data/raw/.gitkeep
+data/interim/
 ml/models/
 reports_out/
 .idea/
@@ -13,3 +14,6 @@ reports_out/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+
+# Личные настройки Claude Code
+.claude/settings.local.json
