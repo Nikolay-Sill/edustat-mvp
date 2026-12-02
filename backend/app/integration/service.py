@@ -20,6 +20,7 @@ from sqlalchemy import exists, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.analytics import prediction
 from app.core.db import SessionFactory
 from app.core.errors import ProblemException
 from app.integration.connectors.base import LmsConnector
@@ -87,6 +88,24 @@ def run_job(session_factory: SessionFactory, sync_job_id: int, connector: LmsCon
         session.commit()
         logger.info("sync_job %s: %s, загружено %s записей за %.1f с", sync_job_id, job.status,
                     job.records_loaded, time.monotonic() - started)
+        if job.status == SUCCESS and job.records_loaded:
+            recalculate_after_sync(session, sync_job_id, (until - timedelta(days=1)).date())
+
+
+def recalculate_after_sync(session: Session, sync_job_id: int, as_of: date) -> None:
+    """FR-07, сценарий 1 (раздел 5.6.1): после успешной синхронизации — прогноз по затронутым парам.
+
+    Синхронизация к этому моменту уже зафиксирована как SUCCESS: ошибка прогноза не должна
+    «откатить» загруженные данные, поэтому она только пишется в лог. Пересчитать можно потом
+    через POST /predictions/recalculate."""
+    try:
+        scope = prediction.affected_scope(session, sync_job_id)
+        result = prediction.recalculate(session, as_of, scope)
+    except Exception:
+        session.rollback()
+        logger.exception("sync_job %s: прогноз после синхронизации не рассчитан", sync_job_id)
+        return
+    prediction.log_result(f"sync_job {sync_job_id}: прогноз по {scope.describe()}", result)
 
 
 def watermark(session: Session, lms_source: str) -> datetime | None:
