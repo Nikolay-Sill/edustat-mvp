@@ -1,0 +1,4 @@
+course,id_student,gender,age_band,final_result,date_registration,date_unregistration
+DDD-2014J,1001,M,0-35,Pass,-10,
+DDD-2014J,1002,F,35-55,Fail,-5,
+ZZZ-2014J,1003,F,0-35,Pass,-3,

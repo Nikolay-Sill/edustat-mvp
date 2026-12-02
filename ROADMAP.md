@@ -28,8 +28,8 @@ MVP разбит на 8 этапов. Этап — логически закон
 
 **Требования:** FR-01, FR-02, FR-03
 **Задачи:**
-- [ ] Скачать OULAD в `data/raw/`, разобрать структуру таблиц
-- [ ] Сопоставить OULAD с моделью данных:
+- [x] Скачать OULAD в `data/raw/`, разобрать структуру таблиц
+- [x] Сопоставить OULAD с моделью данных:
 
   | OULAD | EduStat |
   |---|---|
@@ -40,10 +40,10 @@ MVP разбит на 8 этапов. Этап — логически закон
   | `assessments` + `studentAssessment` | `integration.exam_result` (TMA/CMA → TEST/CONTROL_WORK, Exam → EXAM, `max_score` = 100) |
   | `studentInfo.final_result` (Fail / Withdrawn) | целевая переменная для модели, в БД не грузится |
 
-- [ ] Мок-коннектор: отдаёт данные OULAD порциями «по дням курса», чтобы загрузка была инкрементальной (FR-01)
-- [ ] Запись в `integration.sync_job` (RUNNING → SUCCESS / FAILED, `records_loaded`)
-- [ ] Очистка: пропуск дублей по `lms_record_id`, сопоставление по `lms_external_id`, ошибочные записи в журнал (FR-03)
-- [ ] `POST /sync-jobs` (ручной запуск, FR-02), `GET /sync-jobs` (журнал)
+- [x] Мок-коннектор: отдаёт данные OULAD порциями «по дням курса», чтобы загрузка была инкрементальной (FR-01)
+- [x] Запись в `integration.sync_job` (RUNNING → SUCCESS / FAILED, `records_loaded`)
+- [x] Очистка: пропуск дублей по `lms_record_id`, сопоставление по `lms_external_id`, ошибочные записи в журнал (FR-03)
+- [x] `POST /sync-jobs` (ручной запуск, FR-02), `GET /sync-jobs` (журнал)
 
 **Готово, когда:** повторный запуск синхронизации не создаёт дублей, в журнале видно число загруженных записей.
 
