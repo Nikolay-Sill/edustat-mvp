@@ -11,6 +11,7 @@ dependencies = [
     "pydantic-settings>=2.4",
     "pandas>=2.2",          # метрики FR-06 (app/analytics/features.py)
     "numpy>=1.26",
+    "catboost>=1.2",        # прогноз и SHAP-факторы в сервисе (app/analytics/prediction.py)
 ]
 
 [project.optional-dependencies]
@@ -23,7 +24,6 @@ dev = [
 ]
 # Обучение модели в ml/notebooks/train.ipynb (этап 3)
 ml = [
-    "catboost>=1.2",
     "scikit-learn>=1.5",
     "jupyter>=1.0",
     "nbconvert>=7",

@@ -78,6 +78,7 @@ cd backend
 python -m venv .venv
 .venv/Scripts/activate          # Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"          # для обучения модели (этап 3): pip install -e ".[dev,ml]"
+                                 # catboost теперь в основных зависимостях: прогноз считает сервис
 cp .env.example .env            # необязательно: значения по умолчанию совпадают с docker-compose.yml
 
 # 3. Справочники и 30 демо-студентов (повторный запуск не создаёт дублей)
@@ -94,6 +95,8 @@ python -m scripts.register_model --activate   # catboost-1.1 → analytics.model
 # 6. API: Swagger UI — http://localhost:8000/docs
 uvicorn app.main:app --reload
 # Синхронизация: POST /api/v1/sync-jobs {"lms_source": "oulad"} → 202, журнал — GET /api/v1/sync-jobs
+# После успешной синхронизации прогноз пересчитывается сам (этап 4). Если данные загружены раньше,
+# чем активирована модель: POST /api/v1/predictions/recalculate {} → 202
 
 # 7. Тесты: создают отдельную базу edustat_test и прогоняют на ней миграции
 pytest
@@ -136,3 +139,17 @@ pytest
 
 NFR-16 выполнено частично: ROC-AUC ≥ 0,80, recall для HIGH ниже цели на 0,0045. Разбор — в выводе
 ноутбука `ml/notebooks/train.ipynb` и в `docs/deviations.md`, пп. 14–17.
+
+## Прогноз и факторы (этап 4)
+
+После каждой успешной синхронизации `app/analytics/prediction.py` пересчитывает прогноз по затронутым
+парам «студент — дисциплина» (FR-07): вероятность от активной модели, уровень по порогам из конфига
+(FR-08), три главных фактора по значениям SHAP — `analytics.prediction_factor` (FR-09). Каждый расчёт —
+новая строка с версией модели, старые не меняются (FR-10). Если по дисциплине данных мало (нет действий
+в LMS, курс не идёт, нет заданий со сроком) или вероятность не прошла проверку, прогноз не сохраняется,
+а причина пишется в лог — состояние «Ошибка расчёта» (раздел 4.5, `docs/deviations.md`, п. 18).
+
+На рабочих данных (дата симуляции 2026-10-30, `catboost-1.1`): 2 198 прогнозов по AAA-2014J и DDD-2014J,
+HIGH — 52 %; DDD-2013J (прошлогодний курс) и демо-дисциплины без LMS — «Ошибка расчёта».
+
+Методы: `GET /students/{id}/predictions`, `POST /predictions/recalculate` (202), `GET /groups/{id}/metrics`.
