@@ -3,7 +3,11 @@
 Изображает API LMS, которая отдаёт события за период. Данные OULAD исторические, поэтому:
 - день курса переводится в реальную дату: начало презентации из конфига + номер дня;
 - «сегодня» для LMS — дата симуляции: сервис передаёт её как верхнюю границу until,
-  и записи из «будущего» не отдаются. Сдвигая дату симуляции, получаем инкрементальную загрузку.
+  и записи из «будущего» не отдаются. Сдвигая дату симуляции, получаем инкрементальную загрузку;
+- исключение — план контроля (задания и сроки сдачи, V4): курс публикует его в начале семестра,
+  поэтому он отдаётся целиком при каждой синхронизации, а дубли отсекаются по lms_record_id.
+  Будущие сроки не дают модели «заглянуть вперёд»: признаки учитывают только задания
+  со сроком до даты расчёта (app/analytics/features.py).
 """
 
 import csv
@@ -42,6 +46,10 @@ def submission_record_id(id_assessment: str, id_student: str) -> str:
     return f"sub:{id_assessment}:{id_student}"
 
 
+def plan_record_id(id_assessment: str) -> str:
+    return f"plan:{id_assessment}"
+
+
 class OuladConnector:
     def __init__(self, data_dir: Path, presentations: list[str], presentation_start: dict[str, date]):
         self.data_dir = data_dir
@@ -58,6 +66,18 @@ class OuladConnector:
         def in_window(moment: datetime) -> bool:
             return (updated_from is None or moment >= updated_from) and moment < until
 
+        # План контроля: только задания с известным сроком (у экзамена в OULAD срок бывает пустым)
+        assessments = list(self._rows(ASSESSMENTS))
+        for row in assessments:
+            if not row["date"].strip():
+                continue
+            yield LmsRecord(
+                kind="assessment", lms_record_id=plan_record_id(row["id_assessment"]),
+                student_external_id="", course_id=row["course"],
+                occurred_at=course_day_to_datetime(row["course"], int(row["date"]), self.presentation_start),
+                lms_type=row["assessment_type"], assessment_id=row["id_assessment"],
+                weight=row["weight"] or None)
+
         # Клики по материалам VLE: файл отсортирован по курсу и дню — данные идут «по дням курса»
         for row in self._rows(VLE_DAILY):
             moment = course_day_to_datetime(row["course"], int(row["date"]), self.presentation_start)
@@ -70,7 +90,7 @@ class OuladConnector:
                     lms_type=row["activity_type"], action_count=int(row["sum_click"]))
 
         # Оценки и факт сдачи работы — по дате сдачи (date_submitted)
-        assessment_type = {r["id_assessment"]: r["assessment_type"] for r in self._rows(ASSESSMENTS)}
+        assessment_type = {r["id_assessment"]: r["assessment_type"] for r in assessments}
         for row in self._rows(STUDENT_ASSESSMENTS):
             moment = course_day_to_datetime(row["course"], int(row["date_submitted"]),
                                             self.presentation_start)
@@ -83,4 +103,4 @@ class OuladConnector:
                             **common)
             yield LmsRecord(kind="exam", lms_type=assessment_type.get(row["id_assessment"], ""),
                             lms_record_id=assessment_record_id(row["id_assessment"], row["id_student"]),
-                            score=row["score"] or None, **common)
+                            score=row["score"] or None, assessment_id=row["id_assessment"], **common)

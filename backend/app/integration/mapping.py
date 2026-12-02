@@ -37,7 +37,7 @@ class Cleaned:
     """Результат очистки: либо тип и балл для загрузки, либо причина отбраковки."""
 
     mapped_type: str | None = None
-    score: Decimal | None = None
+    score: Decimal | None = None   # exam: балл; assessment: вес задания
     reason: str | None = None
 
 
@@ -49,12 +49,23 @@ def clean(record: LmsRecord) -> Cleaned:
     exam_type = EXAM_TYPES.get(record.lms_type)
     if exam_type is None:
         return Cleaned(reason="UNKNOWN_ACTIVITY_TYPE")
+    if record.kind == "assessment":  # задание плана контроля (V4): тип и вес 0–100
+        weight = _decimal(record.weight or "0")
+        if weight is None or not (0 <= weight <= MAX_SCORE):
+            return Cleaned(reason="INVALID_SCORE")
+        return Cleaned(mapped_type=exam_type, score=weight)
     if record.score is None or not record.score.strip():
         return Cleaned(reason="MISSING_SCORE")
-    try:
-        score = Decimal(record.score)
-    except InvalidOperation:
-        return Cleaned(reason="INVALID_SCORE")
-    if not score.is_finite() or not (0 <= score <= MAX_SCORE):  # NaN и Infinity Decimal тоже принимает
+    score = _decimal(record.score)
+    if score is None or not (0 <= score <= MAX_SCORE):
         return Cleaned(reason="INVALID_SCORE")
     return Cleaned(mapped_type=exam_type, score=score)
+
+
+def _decimal(value: str) -> Decimal | None:
+    """Строка → конечное Decimal; None, если это не число (NaN и Infinity Decimal тоже принимает)."""
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None

@@ -1,4 +1,4 @@
-"""ORM-модели цифрового следа (схема integration, миграции V1 и V3). FR-01 – FR-03."""
+"""ORM-модели цифрового следа (схема integration, миграции V1, V3, V4). FR-01 – FR-03, FR-06."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -56,6 +56,22 @@ class ExamResult(Base):
     score: Mapped[Decimal]
     max_score: Mapped[Decimal]
     exam_date: Mapped[datetime]
+    assessment_id: Mapped[int | None] = mapped_column(ForeignKey("integration.assessment.assessment_id"))
+
+
+class Assessment(Base):
+    """Задание плана контроля дисциплины (V4): срок сдачи нужен для доли сданных заданий (FR-06)."""
+
+    __tablename__ = "assessment"
+    __table_args__ = {"schema": "integration"}
+
+    assessment_id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("academic.subject.subject_id"))
+    sync_job_id: Mapped[int] = mapped_column(ForeignKey("integration.sync_job.sync_job_id"))
+    lms_assessment_id: Mapped[str] = mapped_column(String(50))
+    assessment_type: Mapped[str] = mapped_column(String(30))
+    due_at: Mapped[datetime]
+    weight: Mapped[Decimal]
 
 
 class SyncError(Base):

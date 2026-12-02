@@ -2,7 +2,7 @@
 -- EduStat — проверочные SQL-запросы (раздел 6.3 проектной документации)
 -- Тестовая среда: одна база, схемы academic / integration / analytics.
 -- Запуск в psql, параметры задаются переменными:
---   psql -d edustat -v staff_id=1 -v group_id=1 -v as_of=2026-11-30 -f edustat_queries.sql
+--   psql -d edustat -v staff_id=1 -v group_id=1 -v as_of=2026-10-30 -f edustat_queries.sql
 -- as_of — дата симуляции (EDUSTAT_SIMULATION_DATE): данные OULAD исторические, поэтому окна
 -- «за N дней» считаются от неё, а не от now() (docs/deviations.md, п. 2).
 -- =====================================================================

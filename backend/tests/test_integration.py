@@ -5,8 +5,10 @@
 - клики дней -3, 5, 5, 12 — нормальная активность; день 25 — «из будущего» при дате симуляции = день 20;
 - день 15, тип hologram — UNKNOWN_ACTIVITY_TYPE; день 18, студент 9999 — UNKNOWN_STUDENT;
 - курс ZZZ-2014J есть в LMS, но не сопоставлен дисциплине — UNKNOWN_COURSE;
-- оценки: 75 (норма), пустой балл (MISSING_SCORE), 120 (INVALID_SCORE), день 30 — «из будущего».
-При дате симуляции = день 20 загружается 8 записей (7 activity + 1 exam_result), отбраковывается 5.
+- оценки: 75 (норма), пустой балл (MISSING_SCORE), 120 (INVALID_SCORE), день 30 — «из будущего»;
+- план контроля (V4): TMA со сроком день 10 загружается всегда, экзамен без срока в план не попадает.
+При дате симуляции = день 20 загружается 9 записей (1 assessment + 7 activity + 1 exam_result),
+отбраковывается 5.
 """
 
 import csv
@@ -19,7 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 from openapi_schema_validator import OAS30Validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.core.db import get_session_factory
 from app.integration import service
@@ -31,7 +33,7 @@ from app.integration.connectors.oulad import (
     vle_record_id,
 )
 from app.integration.mapping import clean
-from app.integration.models import Activity, ExamResult, SyncError, SyncJob
+from app.integration.models import Activity, Assessment, ExamResult, SyncError, SyncJob
 from app.integration.router import get_connector, get_simulation_date
 from app.main import app
 from scripts.import_contingent import import_contingent
@@ -164,8 +166,8 @@ def test_start_sync_returns_202_running_then_success(client, db, lms):
     assert body["status"] == "RUNNING" and body["lms_source"] == "oulad"
     assert "records_loaded" not in body and "finished_at" not in body
     done = job(db, body["sync_job_id"])
-    assert done.status == "SUCCESS" and done.records_loaded == 8 and done.finished_at is not None
-    assert (count(db, Activity), count(db, ExamResult)) == (7, 1)
+    assert done.status == "SUCCESS" and done.records_loaded == 9 and done.finished_at is not None
+    assert (count(db, Assessment), count(db, Activity), count(db, ExamResult)) == (1, 7, 1)
 
 
 def test_loaded_records_are_mapped_to_contingent(client, db, lms):
@@ -180,14 +182,37 @@ def test_loaded_records_are_mapped_to_contingent(client, db, lms):
     assert exam.exam_date == datetime.combine(day(9), datetime.min.time(), tzinfo=UTC)
 
 
+def test_assessment_plan_is_loaded_and_linked_to_results(client, db, lms):
+    """FR-06, FR-01: план контроля загружается из LMS (V4), результат ссылается на задание плана."""
+    sync(client)
+
+    plan = db.scalars(select(Assessment)).one()
+    assert (plan.lms_assessment_id, plan.assessment_type, plan.weight) == ("1", "CONTROL_WORK", Decimal(20))
+    assert plan.due_at == datetime.combine(day(10), datetime.min.time(), tzinfo=UTC)
+    assert db.scalars(select(ExamResult)).one().assessment_id == plan.assessment_id
+
+
+def test_resync_links_results_loaded_before_plan(client, db, lms):
+    """FR-06, FR-03: результат, загруженный раньше плана (до V4), связывается с заданием
+    при повторной полной синхронизации; новых записей при этом не появляется."""
+    sync(client)
+    db.execute(update(ExamResult).values(assessment_id=None))  # как данные, загруженные до V4
+    again = sync(client, updated_from="2026-01-01T00:00:00Z")
+
+    assert job(db, again["sync_job_id"]).records_loaded == 0
+    db.expire_all()
+    plan = db.scalars(select(Assessment)).one()
+    assert db.scalars(select(ExamResult)).one().assessment_id == plan.assessment_id
+
+
 def test_repeated_sync_does_not_create_duplicates(client, db, lms):
     """FR-03: повторная синхронизация за тот же период не создаёт дублей (критерий этапа 2)."""
     first = sync(client, updated_from="2026-01-01T00:00:00Z")
     second = sync(client, updated_from="2026-01-01T00:00:00Z")
 
-    assert job(db, first["sync_job_id"]).records_loaded == 8
+    assert job(db, first["sync_job_id"]).records_loaded == 9
     assert job(db, second["sync_job_id"]).records_loaded == 0
-    assert (count(db, Activity), count(db, ExamResult)) == (7, 1)
+    assert (count(db, Assessment), count(db, Activity), count(db, ExamResult)) == (1, 7, 1)
 
 
 def test_incremental_sync_loads_only_new_days(client, db, lms):
@@ -197,7 +222,8 @@ def test_incremental_sync_loads_only_new_days(client, db, lms):
     lms["simulation_date"] = day(20)
     second = sync(client)
 
-    assert job(db, first["sync_job_id"]).records_loaded == 5   # дни -3, 5, 5; сдача и оценка дня 9
+    # план (задание со сроком день 10) + дни -3, 5, 5 + сдача и оценка дня 9
+    assert job(db, first["sync_job_id"]).records_loaded == 6
     assert job(db, second["sync_job_id"]).records_loaded == 3  # сдачи дней 11, 19 и тест дня 12
     latest = db.scalar(select(func.max(Activity.occurred_at)))
     assert latest.date() == day(19)  # день 25 ещё «в будущем»
@@ -275,7 +301,7 @@ def test_sync_journal_filters_by_status_and_paginates(client, db, lms):
 
     everything = client.get(f"{API}/sync-jobs").json()
     assert [j["sync_job_id"] for j in everything["items"]] == [failed["sync_job_id"], ok["sync_job_id"]]
-    assert everything["items"][1]["records_loaded"] == 8
+    assert everything["items"][1]["records_loaded"] == 9
 
     only_failed = client.get(f"{API}/sync-jobs", params={"status": "FAILED"}).json()
     assert [j["sync_job_id"] for j in only_failed["items"]] == [failed["sync_job_id"]]

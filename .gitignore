@@ -17,3 +17,6 @@ reports_out/
 
 # Личные настройки Claude Code
 .claude/settings.local.json
+
+# Служебные файлы CatBoost при обучении
+catboost_info/
