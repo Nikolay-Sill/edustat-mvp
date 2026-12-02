@@ -5,12 +5,12 @@ ROC-AUC считается здесь без scikit-learn, через ранги
 случайно выбранный успевающий. В ноутбуке результат сверяется с sklearn.metrics.roc_auc_score.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
-# Пороги уровней риска (FR-08, раздел 3 документации). На этапе 4 они переедут в конфиг
-MEDIUM_THRESHOLD = 0.30
-HIGH_THRESHOLD = 0.60
+from app.core.config import get_settings
 
 # Целевые значения NFR-16 и порог активации NFR-17
 NFR16_ROC_AUC = 0.80
@@ -18,11 +18,41 @@ NFR16_RECALL_HIGH = 0.75
 NFR17_MIN_ROC_AUC = 0.80
 
 
-def risk_level(probability: float) -> str:
-    """LOW — меньше 0,30; MEDIUM — 0,30–0,59; HIGH — 0,60 и выше."""
-    if probability >= HIGH_THRESHOLD:
+@dataclass(frozen=True)
+class Thresholds:
+    """Пороги уровней риска (FR-08): LOW < medium ≤ MEDIUM < high ≤ HIGH."""
+
+    medium: float
+    high: float
+
+    @classmethod
+    def from_settings(cls) -> "Thresholds":
+        settings = get_settings()
+        return cls(medium=settings.risk_threshold_medium, high=settings.risk_threshold_high)
+
+
+def risk_level(probability: float, thresholds: Thresholds | None = None) -> str:
+    """Уровень риска по порогам из конфига (по умолчанию LOW < 0,30 ≤ MEDIUM < 0,40 ≤ HIGH)."""
+    t = thresholds or Thresholds.from_settings()
+    if probability >= t.high:
         return "HIGH"
-    return "MEDIUM" if probability >= MEDIUM_THRESHOLD else "LOW"
+    return "MEDIUM" if probability >= t.medium else "LOW"
+
+
+def choose_high_threshold(y_true, y_score, min_recall: float = NFR16_RECALL_HIGH,
+                          step: float = 0.05) -> float:
+    """Правило выбора порога HIGH, зафиксированное до проверки на отложенной выборке:
+    наибольший порог с шагом step, при котором recall для HIGH не ниже min_recall.
+
+    Вызывается только на данных обучения (в ноутбуке — 2013J при модели, обученной на 2013B).
+    Если бы порог выбирался на выборке, где потом меряется качество, recall на ней был бы
+    подогнан и перестал бы что-либо говорить о будущих семестрах."""
+    y = np.asarray(y_true, dtype=int)
+    p = np.asarray(y_score, dtype=float)
+    for threshold in np.round(np.arange(1 - step, 0, -step), 2):
+        if (p[y == 1] >= threshold).mean() >= min_recall:
+            return float(threshold)
+    return step
 
 
 def roc_auc(y_true, y_score) -> float:
@@ -34,14 +64,16 @@ def roc_auc(y_true, y_score) -> float:
     return float((ranks[y == 1].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
 
 
-def evaluate(y_true, y_score) -> dict:
-    """Метрики на отложенной выборке. Порог HIGH фиксирован требованием FR-08 и не подбирается."""
+def evaluate(y_true, y_score, thresholds: Thresholds | None = None) -> dict:
+    """Метрики на отложенной выборке при заданных порогах (по умолчанию — из конфига)."""
+    t = thresholds or Thresholds.from_settings()
     y = np.asarray(y_true, dtype=int)
     p = np.asarray(y_score, dtype=float)
-    high = p >= HIGH_THRESHOLD
-    levels = pd.Series([risk_level(v) for v in p]).value_counts(normalize=True)
+    high = p >= t.high
+    levels = pd.Series([risk_level(v, t) for v in p]).value_counts(normalize=True)
     return {
         "n": int(len(y)),
+        "thresholds": {"medium": t.medium, "high": t.high},
         "positive_rate": round(float(y.mean()), 4),
         "roc_auc": round(roc_auc(y, p), 4),
         # recall для HIGH: какая доля реальных «должников» попала в HIGH

@@ -18,6 +18,7 @@ from pathlib import Path
 import pandas as pd
 
 from app.analytics.features import CUTOFF_DAYS, KEY, FeatureInputs, compute_features
+from app.integration.connectors.oulad import SUBMISSION_TYPE
 from app.integration.mapping import ACTIVITY_TYPES, EXAM_TYPES, MAX_SCORE
 
 POSITIVE_RESULTS = {"Fail", "Withdrawn"}
@@ -102,12 +103,14 @@ def to_feature_inputs(frames: OuladFrames, presentation_start: dict[str, date],
 
     # Клики VLE: тип материала должен быть известен (иначе в БД — UNKNOWN_ACTIVITY_TYPE)
     vle = frames.vle_daily[frames.vle_daily["activity_type"].isin(ACTIVITY_TYPES)]
-    vle = rename(vle.assign(occurred_on=to_date(vle["course"], vle["date"]), action_count=vle["sum_click"]))
+    vle = rename(vle.assign(occurred_on=to_date(vle["course"], vle["date"]), action_count=vle["sum_click"],
+                            activity_type=vle["activity_type"].map(ACTIVITY_TYPES)))
     # Сдача работы — отдельное действие ASSIGNMENT_SUBMIT, даже если балл потом отбракован
     sa = frames.student_assessments
-    submits = rename(sa.assign(occurred_on=to_date(sa["course"], sa["date_submitted"]), action_count=1))
-    activity = pd.concat([vle[KEY + ["occurred_on", "action_count"]],
-                          submits[KEY + ["occurred_on", "action_count"]]], ignore_index=True)
+    submits = rename(sa.assign(occurred_on=to_date(sa["course"], sa["date_submitted"]), action_count=1,
+                               activity_type=ACTIVITY_TYPES[SUBMISSION_TYPE]))
+    columns = KEY + ["occurred_on", "activity_type", "action_count"]
+    activity = pd.concat([vle[columns], submits[columns]], ignore_index=True)
 
     a = frames.assessments
     a = a[a["assessment_type"].isin(EXAM_TYPES)]

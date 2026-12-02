@@ -25,8 +25,9 @@ KEY = ["student_id", "subject_id"]
 # (EDUSTAT_SIMULATION_DATE = 60-й день семестра, docs/deviations.md).
 CUTOFF_DAYS = 60
 
-# Порядок столбцов = порядок признаков модели. Имена совпадают с RiskFactor.factor в API (FR-09)
-FEATURES = [
+# Имена признаков совпадают с RiskFactor.factor в API (FR-09).
+# Базовый набор — метрики FR-06 (версия модели 1.0)
+FEATURES_BASE = [
     "avg_score_pct",             # средний балл в % от максимума
     "submitted_share",           # доля сданных заданий из тех, чей срок наступил
     "missed_assignments",        # сколько заданий со сроком до as_of не сдано
@@ -37,12 +38,25 @@ FEATURES = [
     "actions_total",             # активность с начала курса
     "days_since_last_activity",  # сколько дней назад было последнее действие
 ]
+# Дополнительные признаки (этап 3, попытка поднять ROC-AUC до NFR-16). Брать ли их в модель,
+# решается в ноутбуке только по данным 2013; состав признаков модели хранится в её отчёте
+FEATURES_EXTRA = [
+    "active_days_total",         # сколько дней с начала курса студент заходил в курс (регулярность)
+    "avg_submit_delay_days",     # в среднем на сколько дней раньше (<0) или позже (>0) срока сдаёт работы
+    "test_actions_total",        # действия в тестах и опросах (TEST_ATTEMPT)
+    "forum_actions_total",       # действия на форумах и в вики (FORUM_POST)
+]
+# compute_features возвращает все признаки; модель берёт свой набор из отчёта
+FEATURES = FEATURES_BASE + FEATURES_EXTRA
 
 # Единицы для RiskFactor.unit в API: ratio, count, percent, hours
 FEATURE_UNITS = {
     "avg_score_pct": "percent", "submitted_share": "ratio", "missed_assignments": "count",
     "actions_7d": "count", "actions_14d": "count", "active_days_14d": "count",
     "activity_drop_14d": "ratio", "actions_total": "count", "days_since_last_activity": "count",
+    # Дни — count: в RiskFactor.unit нет единицы «дни», как и для days_since_last_activity
+    "active_days_total": "count", "avg_submit_delay_days": "count",
+    "test_actions_total": "count", "forum_actions_total": "count",
 }
 
 
@@ -51,8 +65,9 @@ class FeatureInputs:
     """Исходные данные для расчёта признаков. Даты — date или datetime64 (время отбрасывается).
 
     pairs:    student_id, subject_id, as_of — для каких пар и на какую дату считать
-    activity: student_id, subject_id, occurred_on, action_count — действия в LMS (строк на день
-              может быть несколько: по материалам и типам)
+    activity: student_id, subject_id, occurred_on, activity_type, action_count — действия в LMS
+              (строк на день может быть несколько: по материалам и типам). activity_type —
+              одно из 5 значений спецификации: LOGIN, VIEW_MATERIAL, TEST_ATTEMPT, ...
     plan:     subject_id, assessment_id, due_on — задания плана контроля со сроком сдачи
     results:  student_id, subject_id, assessment_id, score, max_score, submitted_on — результаты
               контроля; assessment_id пустой, если задания нет в плане
@@ -101,7 +116,8 @@ def compute_features(inputs: FeatureInputs) -> pd.DataFrame:
     out = pd.DataFrame(index=index)
 
     # --- Активность в LMS ---
-    act = _with_as_of(inputs.activity[KEY + ["occurred_on", "action_count"]], pairs, KEY, "occurred_on")
+    act = _with_as_of(inputs.activity[KEY + ["occurred_on", "activity_type", "action_count"]],
+                      pairs, KEY, "occurred_on")
     act["action_count"] = act["action_count"].astype(float)
 
     def actions(first_ago: int, last_ago: int) -> pd.Series:
@@ -120,6 +136,11 @@ def compute_features(inputs: FeatureInputs) -> pd.DataFrame:
         np.where(out["actions_14d"] > 0, np.nan, 0.0))
     out["actions_total"] = act.groupby(KEY)["action_count"].sum().reindex(index, fill_value=0.0)
     out["days_since_last_activity"] = act.groupby(KEY)["ago"].min().reindex(index).astype(float)
+    out["active_days_total"] = act.groupby(KEY)["ago"].nunique().reindex(index, fill_value=0).astype(float)
+    by_type = {"test_actions_total": "TEST_ATTEMPT", "forum_actions_total": "FORUM_POST"}
+    for feature, activity_type in by_type.items():
+        out[feature] = (act[act["activity_type"] == activity_type].groupby(KEY)["action_count"].sum()
+                        .reindex(index, fill_value=0.0))
 
     # --- Результаты контроля ---
     res = _with_as_of(inputs.results[KEY + ["assessment_id", "score", "max_score", "submitted_on"]],
@@ -141,5 +162,15 @@ def compute_features(inputs: FeatureInputs) -> pd.DataFrame:
     n_done = by_pair.sum().reindex(index, fill_value=0.0)
     out["submitted_share"] = (n_done / n_due).where(n_due > 0)
     out["missed_assignments"] = (n_due - n_done).astype(float)
+
+    # --- Своевременность: сдача относительно срока по всем сданным к as_of заданиям плана.
+    # Срок будущего задания известен заранее (план публикуется в начале курса), поэтому досрочная
+    # сдача задания со сроком после as_of — не утечка
+    timely = res.loc[res["assessment_id"].notna(), KEY + ["assessment_id", "submitted_on"]]
+    timely = timely.assign(assessment_id=_id_text(timely["assessment_id"])).merge(
+        plan, on=["subject_id", "assessment_id"])
+    delay = (_days(timely["submitted_on"]) - _days(timely["due_on"])).dt.days.astype(float)
+    out["avg_submit_delay_days"] = (delay.groupby([timely["student_id"], timely["subject_id"]]).mean()
+                                    .reindex(index))
 
     return out[FEATURES].astype(float)

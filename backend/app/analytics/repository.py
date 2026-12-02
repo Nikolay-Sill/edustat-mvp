@@ -45,14 +45,17 @@ def load_feature_inputs(session: Session, as_of: date,
     pairs["as_of"] = pd.Timestamp(as_of)
 
     activity = _frame(session, f"""
-        SELECT student_id, subject_id, (occurred_at AT TIME ZONE 'UTC')::date, sum(action_count)
+        SELECT student_id, subject_id, (occurred_at AT TIME ZONE 'UTC')::date, activity_type,
+               sum(action_count)
           FROM integration.activity
          WHERE occurred_at < :until {subject_filter}
-         GROUP BY 1, 2, 3""", KEY + ["occurred_on", "action_count"], **params)
+         GROUP BY 1, 2, 3, 4""", KEY + ["occurred_on", "activity_type", "action_count"], **params)
+    # План — целиком, включая будущие сроки: он публикуется в начале курса, и по нему считается
+    # досрочная сдача. Доля сданных учитывает только задания со сроком до as_of (в compute_features)
     plan = _frame(session, f"""
         SELECT subject_id, assessment_id, (due_at AT TIME ZONE 'UTC')::date
           FROM integration.assessment
-         WHERE due_at < :until {subject_filter}""", ["subject_id", "assessment_id", "due_on"], **params)
+         WHERE true {subject_filter}""", ["subject_id", "assessment_id", "due_on"], **params)
     results = _frame(session, f"""
         SELECT student_id, subject_id, assessment_id, score, max_score, (exam_date AT TIME ZONE 'UTC')::date
           FROM integration.exam_result

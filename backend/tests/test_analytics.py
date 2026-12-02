@@ -16,10 +16,18 @@ from sqlalchemy.exc import IntegrityError
 
 from app.analytics.features import CUTOFF_DAYS, FEATURES, KEY, FeatureInputs, as_of_date, compute_features
 from app.analytics.models import ModelVersion
-from app.analytics.quality import evaluate, meets_nfr16, risk_level, roc_auc
+from app.analytics.quality import (
+    Thresholds,
+    choose_high_threshold,
+    evaluate,
+    meets_nfr16,
+    risk_level,
+    roc_auc,
+)
 from app.analytics.registry import ModelQualityError, register_model_version
 from app.analytics.repository import load_feature_inputs
 from app.analytics.training import OuladFrames, build_dataset, read_oulad_interim, to_feature_inputs
+from app.core.config import Settings
 from app.core.db import get_session_factory
 from app.integration.connectors.oulad import OuladConnector
 from app.integration.router import get_connector, get_simulation_date
@@ -39,8 +47,10 @@ def inputs(activity=(), plan=(), results=(), pairs=((1, 10),)) -> FeatureInputs:
     """Таблицы FeatureInputs из кортежей; дни — номера дней курса."""
     return FeatureInputs(
         pairs=pd.DataFrame([(s, subj, d(AS_OF)) for s, subj in pairs], columns=KEY + ["as_of"]),
-        activity=pd.DataFrame([(s, subj, d(n), c) for s, subj, n, c in activity],
-                              columns=KEY + ["occurred_on", "action_count"]),
+        # Тип действия — пятый элемент кортежа, по умолчанию просмотр материала
+        activity=pd.DataFrame([(s, subj, d(n), (*rest, "VIEW_MATERIAL")[0], c)
+                               for s, subj, n, c, *rest in activity],
+                              columns=KEY + ["occurred_on", "activity_type", "action_count"]),
         plan=pd.DataFrame([(subj, a, d(n)) for subj, a, n in plan],
                           columns=["subject_id", "assessment_id", "due_on"]),
         results=pd.DataFrame([(s, subj, a, sc, 100, d(n)) for s, subj, a, sc, n in results],
@@ -78,6 +88,20 @@ def test_scores_and_submitted_share():
 
     assert f.avg_score_pct == pytest.approx((80 + 100 + 40) / 3)
     assert f.submitted_share == pytest.approx(1 / 3) and f.missed_assignments == 2
+
+
+def test_extra_features_regularity_types_and_timeliness():
+    """FR-06: активные дни с начала курса, действия по типам, сдача относительно срока."""
+    f = row(compute_features(inputs(
+        activity=[(1, 10, -2, 1, "LOGIN"), (1, 10, 5, 2, "TEST_ATTEMPT"), (1, 10, 5, 3, "FORUM_POST"),
+                  (1, 10, 20, 4, "TEST_ATTEMPT"), (1, 10, 31, 9, "TEST_ATTEMPT")],  # день 31 — после as_of
+        plan=[(10, "A1", 10), (10, "A2", 20), (10, "A3", 45)],
+        results=[(1, 10, "A1", 70, 12),    # на 2 дня позже срока
+                 (1, 10, "A3", 90, 25),    # досрочно, срок после as_of: на 20 дней раньше
+                 (1, 10, "A2", 50, 33)])))  # сдана после as_of — не учитывается
+
+    assert (f.active_days_total, f.test_actions_total, f.forum_actions_total) == (3, 6, 3)
+    assert f.avg_submit_delay_days == pytest.approx((2 - 20) / 2)
 
 
 def test_records_after_as_of_do_not_change_features():
@@ -160,20 +184,42 @@ def test_training_dataset_target_and_population():
 
 # --- Качество модели NFR-16 ----------------------------------------------------------------------
 
-def test_risk_levels_follow_thresholds():
-    """FR-08: LOW < 0,30 ≤ MEDIUM < 0,60 ≤ HIGH."""
-    assert [risk_level(p) for p in (0.0, 0.299, 0.30, 0.599, 0.60, 1.0)] == [
-        "LOW", "LOW", "MEDIUM", "MEDIUM", "HIGH", "HIGH"]
+def test_risk_levels_follow_configurable_thresholds():
+    """FR-08: уровни по настраиваемым порогам; по умолчанию LOW < 0,30 ≤ MEDIUM < 0,40 ≤ HIGH."""
+    probabilities = (0.0, 0.299, 0.30, 0.399, 0.40, 0.599, 0.60, 1.0)
+    assert [risk_level(p) for p in probabilities] == [
+        "LOW", "LOW", "MEDIUM", "MEDIUM", "HIGH", "HIGH", "HIGH", "HIGH"]
+    documented = Thresholds(medium=0.30, high=0.60)  # пороги из проектной документации
+    assert [risk_level(p, documented) for p in probabilities] == [
+        "LOW", "LOW", "MEDIUM", "MEDIUM", "MEDIUM", "MEDIUM", "HIGH", "HIGH"]
+
+
+def test_thresholds_are_read_from_config_and_validated(monkeypatch):
+    """FR-08: пороги задаются в конфиге (EDUSTAT_RISK_THRESHOLD_*), MEDIUM должен быть ниже HIGH."""
+    monkeypatch.setenv("EDUSTAT_RISK_THRESHOLD_HIGH", "0.7")
+    assert Settings().risk_threshold_high == 0.7
+    monkeypatch.setenv("EDUSTAT_RISK_THRESHOLD_MEDIUM", "0.8")
+    with pytest.raises(ValueError):
+        Settings()
+
+
+def test_high_threshold_rule_keeps_recall_target():
+    """NFR-16, FR-08: правило выбора порога — наибольший порог с шагом 0,05, где recall HIGH ≥ 0,75."""
+    y = [1, 1, 1, 1, 0, 0, 0, 0]
+    p = [0.9, 0.7, 0.52, 0.2, 0.6, 0.4, 0.1, 0.05]
+    # recall ≥ 0,75 нужен 3 из 4 должников: третий по вероятности — 0,52 → порог 0,50
+    assert choose_high_threshold(y, p) == 0.50
+    assert choose_high_threshold(y, p, min_recall=1.0) == 0.20
 
 
 def test_roc_auc_and_recall_high():
-    """NFR-16: ROC-AUC через ранги (с учётом равных значений) и recall для HIGH при пороге 0,60."""
+    """NFR-16: ROC-AUC через ранги (с учётом равных значений), recall и precision для HIGH."""
     y = [0, 0, 1, 1, 0, 1]
     p = [0.1, 0.4, 0.35, 0.8, 0.7, 0.7]
     # пары (позитив, негатив): 9 штук; выиграно 0.35>0.1; 0.8 > все 3; 0.7 > 0.1, 0.4 и ничья с 0.7
     assert roc_auc(y, p) == pytest.approx((1 + 3 + 2.5) / 9)
 
-    m = evaluate(y, p)
+    m = evaluate(y, p, Thresholds(medium=0.30, high=0.60))  # пороги явно: тест про расчёт, а не про конфиг
     # evaluate округляет до 4 знаков — это отчётные числа
     assert m["recall_high"] == pytest.approx(2 / 3, abs=1e-4)
     assert m["precision_high"] == pytest.approx(2 / 3, abs=1e-4)

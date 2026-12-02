@@ -1,8 +1,9 @@
 """Регистрация версии модели в analytics.model_version (этап 3, FR-10, NFR-17).
 
 Запуск из папки backend после ноутбука ml/notebooks/train.ipynb:
-    python -m scripts.register_model                    # catboost-1.0, без активации
+    python -m scripts.register_model                    # catboost-1.1, без активации
     python -m scripts.register_model --activate         # активировать (только если ROC-AUC ≥ 0,80)
+    python -m scripts.register_model --version 1.0      # другая версия
 
 ROC-AUC берётся из отчёта ml/reports/<алгоритм>-<версия>.json, который сохраняет ноутбук, —
 то есть из замера на отложенной выборке, а не вводится руками. Активация через интерфейс (FR-11) —
@@ -23,7 +24,7 @@ REPORTS_DIR = REPO_ROOT / "ml" / "reports"
 def main() -> None:
     parser = argparse.ArgumentParser(description="Регистрация версии модели (NFR-17)")
     parser.add_argument("--algorithm", default="catboost")
-    parser.add_argument("--version", default="1.0")
+    parser.add_argument("--version", default="1.1")
     parser.add_argument("--activate", action="store_true", help="сделать версию активной")
     args = parser.parse_args()
 

@@ -89,7 +89,7 @@ python -m scripts.import_contingent   # студенты (синтетическ
 
 # 5. Модель прогноза (этап 3): обучение и замер качества — в ноутбуке, затем регистрация версии
 jupyter nbconvert --to notebook --execute --inplace ../ml/notebooks/train.ipynb   # ~1 мин
-python -m scripts.register_model      # analytics.model_version; --activate — только при ROC-AUC ≥ 0,80
+python -m scripts.register_model --activate   # catboost-1.1 → analytics.model_version (только при ROC-AUC ≥ 0,80)
 
 # 6. API: Swagger UI — http://localhost:8000/docs
 uvicorn app.main:app --reload
@@ -121,11 +121,18 @@ pytest
 (`EDUSTAT_PRESENTATION_START`), а «сегодня» для исторических данных задаёт
 `EDUSTAT_SIMULATION_DATE` (по умолчанию 2026-10-30, 60-й день семестра — дата среза модели).
 Подробнее — `docs/deviations.md`, пп. 2–9, 12–13.
+Пороги уровней риска — `EDUSTAT_RISK_THRESHOLD_MEDIUM` (0,30) и `EDUSTAT_RISK_THRESHOLD_HIGH` (0,40, п. 16).
 
 ## Модель прогноза (этап 3)
 
-Признаки — метрики FR-06 из `backend/app/analytics/features.py`: один код для ноутбука обучения и
-для сервиса. Обучение — на презентациях OULAD 2013, проверка — на 2014, признаки по первым 60 дням
-курса. Результат на отложенной выборке: ROC-AUC 0,7996, recall для HIGH 0,532 — **NFR-16 не выполнено**,
-версия `catboost-1.0` зарегистрирована неактивной (NFR-17). Разбор — в выводе ноутбука
-`ml/notebooks/train.ipynb` и в `docs/deviations.md`, п. 14.
+Признаки — метрики FR-06 и 4 дополнительных признака из `backend/app/analytics/features.py`: один код
+для ноутбука обучения и для сервиса. Обучение — на презентациях OULAD 2013, проверка — на 2014,
+признаки по первым 60 дням курса; набор признаков и порог HIGH выбираются только по данным 2013.
+
+| Версия | Признаки | Порог HIGH | ROC-AUC (2014) | recall HIGH (2014) | Статус |
+|---|---|---|---|---|---|
+| `catboost-1.0` | 9 (FR-06) | 0,60 | 0,7996 | 0,532 | не активна (NFR-17) |
+| `catboost-1.1` | 13 | 0,40 | **0,8020** | **0,7455** | **активна** |
+
+NFR-16 выполнено частично: ROC-AUC ≥ 0,80, recall для HIGH ниже цели на 0,0045. Разбор — в выводе
+ноутбука `ml/notebooks/train.ipynb` и в `docs/deviations.md`, пп. 14–17.
