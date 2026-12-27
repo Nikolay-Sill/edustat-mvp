@@ -7,6 +7,7 @@ db/migrations, что и рабочая: тесты проверяют наст�
 """
 
 import re
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -17,6 +18,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.academic.models import Staff
+from app.auth.access import AppUser
+from app.auth.router import issue_token
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.main import app
@@ -70,11 +74,25 @@ def db(engine: Engine) -> Iterator[Session]:
 
 
 @pytest.fixture
-def client(db: Session) -> Iterator[TestClient]:
+def anonymous(db: Session) -> Iterator[TestClient]:
     app.dependency_overrides[get_db] = lambda: db
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client(anonymous: TestClient, db: Session) -> TestClient:
+    """Для тестов предыдущих этапов — сотрудник с полным доступом, с настоящим JWT."""
+    admin = Staff(full_name="Тест", email="test-admin@example.org", department="ИТ", role="ADMIN",
+                  keycloak_user_id=uuid.uuid4())
+    db.add(admin)
+    db.flush()
+    user = AppUser(staff_id=admin.staff_id, login="test-admin", password_hash="!")
+    db.add(user)
+    db.flush()
+    anonymous.headers["Authorization"] = f"Bearer {issue_token(user.user_id)}"
+    return anonymous
 
 
 @pytest.fixture

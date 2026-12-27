@@ -1,10 +1,11 @@
 """Настройки приложения: читаются из переменных окружения с префиксом EDUSTAT_ или из backend/.env."""
 
+import secrets
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/app/core/config.py → корень репозитория
@@ -17,6 +18,8 @@ class Settings(BaseSettings):
     # Значения по умолчанию совпадают с docker-compose.yml — проект запускается без .env
     database_url: str = "postgresql+psycopg://edustat:edustat@localhost:55432/edustat"
     test_database_url: str = "postgresql+psycopg://edustat:edustat@localhost:55432/edustat_test"
+    # При локальном запуске без .env перезапуск процесса аннулирует выданные токены.
+    jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_hex(32)), min_length=32)
     log_level: str = "INFO"
 
     # Префикс API из раздела servers в edustat-openapi.yaml

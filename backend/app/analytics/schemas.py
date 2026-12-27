@@ -32,6 +32,20 @@ class Prediction(BaseModel):
     created_at: datetime
 
 
+class RiskGroupItem(BaseModel):
+    student_id: int
+    full_name: str
+    group_name: str
+    subject_id: int
+    subject_name: str
+    risk_probability: float
+    risk_level: RiskLevel
+    predicted_grade: float | None = None
+    risk_case_id: int | None = None
+    top_factors: list[RiskFactor] = Field(max_length=3)
+    calculated_at: datetime
+
+
 class PredictionList(BaseModel):
     items: list[Prediction]
 
