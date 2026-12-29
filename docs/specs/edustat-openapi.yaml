@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     Внешний REST API системы предиктивной аналитики успеваемости EduStat.
-    Все запросы проходят через API Gateway и требуют JWT-токен (OAuth 2.0, Keycloak).
+    В MVP все методы, кроме POST /auth/login, требуют JWT сотрудника.
     Формат данных — JSON, имена полей — snake_case, даты — ISO 8601 (UTC).
     Ошибки возвращаются в формате RFC 7807 (application/problem+json).
 servers:
@@ -15,6 +15,8 @@ servers:
 security:
   - bearerAuth: []
 tags:
+  - name: Auth
+    description: Локальный вход сотрудника (MVP)
   - name: Academic
     description: Справочник контингента (Academic Service)
   - name: Activity
@@ -31,6 +33,30 @@ tags:
     description: Уведомления пользователя (Notification Service)
 
 paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Вход сотрудника по паролю
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Токен доступа на 30 минут
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Неверный логин или пароль либо учётная запись неактивна
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /groups:
     get:
       tags: [Academic]
@@ -585,7 +611,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Access-токен Keycloak. Роль пользователя передаётся в claim realm_access.roles.
+      description: JWT из POST /auth/login. Роль сотрудника определяется по academic.staff.
 
   parameters:
     Page:
@@ -637,6 +663,21 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login: { type: string, minLength: 1, maxLength: 50 }
+        password: { type: string, format: password, minLength: 1, writeOnly: true }
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [bearer] }
+        expires_in: { type: integer, enum: [1800] }
+
     PageMeta:
       type: object
       required: [page, size, total_elements, total_pages]

@@ -59,8 +59,10 @@ def problem_response(
     }
     if detail:
         body["detail"] = detail
-    return JSONResponse(body, status_code=status, media_type=PROBLEM_MEDIA_TYPE,
-                        headers={TRACE_HEADER: trace_id})
+    headers = {TRACE_HEADER: trace_id}
+    if status == 401:
+        headers["WWW-Authenticate"] = "Bearer"
+    return JSONResponse(body, status_code=status, media_type=PROBLEM_MEDIA_TYPE, headers=headers)
 
 
 def _format_validation_errors(exc: RequestValidationError) -> str:

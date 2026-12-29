@@ -1,7 +1,4 @@
-"""Управление синхронизацией с LMS: POST /sync-jobs (FR-02), GET /sync-jobs (журнал).
-
-Пока без авторизации: роль ADMIN будет проверяться на этапе 5 (docs/deviations.md, п. 10).
-"""
+"""Управление синхронизацией с LMS: POST /sync-jobs (FR-02), GET /sync-jobs (журнал)."""
 
 from datetime import date
 from typing import Annotated
@@ -10,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.access import require_admin
 from app.core.config import get_settings
 from app.core.db import SessionFactory, get_db, get_session_factory
 from app.core.errors import ProblemException
@@ -19,7 +17,7 @@ from app.integration import models, schemas, service
 from app.integration.connectors.base import LmsConnector
 from app.integration.connectors.oulad import OuladConnector
 
-router = APIRouter(tags=["Integration"])
+router = APIRouter(tags=["Integration"], dependencies=[Depends(require_admin)])
 
 DbSession = Annotated[Session, Depends(get_db)]
 Paging = Annotated[PageParams, Depends(page_params)]
@@ -39,7 +37,7 @@ def get_simulation_date() -> date:
 
 @router.get("/sync-jobs", response_model=Page[schemas.SyncJob], response_model_exclude_none=True,
             operation_id="listSyncJobs", summary="Журнал синхронизаций с LMS (ADMIN)",
-            responses=PROBLEM_RESPONSES(400))
+            responses=PROBLEM_RESPONSES(400, 401, 403))
 def list_sync_jobs(db: DbSession, paging: Paging,
                    status: Annotated[schemas.SyncStatus | None, Query()] = None) -> Page[schemas.SyncJob]:
     job = models.SyncJob
@@ -52,7 +50,7 @@ def list_sync_jobs(db: DbSession, paging: Paging,
 @router.post("/sync-jobs", status_code=202, response_model=schemas.SyncJob,
              response_model_exclude_none=True, operation_id="startSyncJob",
              summary="Запустить внеплановую синхронизацию (ADMIN)",
-             responses={**PROBLEM_RESPONSES(400),
+             responses={**PROBLEM_RESPONSES(400, 401, 403),
                         409: {"model": Problem, "description": "Синхронизация по этому источнику уже "
                               "выполняется", "content": {"application/problem+json": {}}}})
 def start_sync_job(body: schemas.SyncJobCreate, db: DbSession, background: BackgroundTasks,
