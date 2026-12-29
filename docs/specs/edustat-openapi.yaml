@@ -405,7 +405,7 @@ paths:
       description: |
         Допустимые переходы статусов: NEW → IN_PROGRESS | FALSE_POSITIVE;
         IN_PROGRESS → RESOLVED | ESCALATED | FALSE_POSITIVE (TEACHER);
-        ESCALATED → RESOLVED (DEAN_OFFICE, фиксирует принятое решение).
+        ESCALATED → RESOLVED (DEAN_OFFICE, фиксирует принятое решение из comment в dean_decision).
         Для FALSE_POSITIVE, ESCALATED и перехода ESCALATED → RESOLVED комментарий обязателен.
       operationId: updateRiskCase
       parameters:
@@ -832,6 +832,7 @@ components:
         status: { $ref: '#/components/schemas/RiskCaseStatus' }
         measure: { type: string, nullable: true }
         comment: { type: string, nullable: true }
+        dean_decision: { type: string, nullable: true, description: Решение деканата при закрытии эскалации }
         created_at: { type: string, format: date-time }
         closed_at: { type: string, format: date-time, nullable: true }
 

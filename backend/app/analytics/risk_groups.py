@@ -4,7 +4,7 @@ from math import ceil
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import column, func, select, table, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.academic.models import Student, StudyGroup, Subject
@@ -13,10 +13,9 @@ from app.analytics.schemas import RiskFactor, RiskGroupItem, RiskLevel
 from app.auth.access import CurrentStaff, DbSession, assignments, check_access
 from app.core.pagination import Page, PageParams, page_params
 from app.core.schemas import PROBLEM_RESPONSES
+from app.risk_cases.models import Case
 
 router = APIRouter(tags=["Analytics"])
-# На этапе 5 читаем только связь с прогнозом, управление случаями — этап 6.
-cases = table("risk_case", column("prediction_id"), column("risk_case_id"), schema="analytics")
 
 
 def load_factors(db: Session, ids: list[int]) -> dict[int, list[RiskFactor]]:
@@ -57,12 +56,12 @@ def list_risk_group(db: DbSession, staff: CurrentStaff, paging: Annotated[PagePa
     latest = ranked.c
     query = (select(latest.prediction_id, latest.student_id, latest.subject_id, latest.risk_probability,
                     latest.risk_level, latest.predicted_grade, latest.created_at.label("calculated_at"),
-                    Student.full_name, StudyGroup.group_name, Subject.subject_name, cases.c.risk_case_id)
+                    Student.full_name, StudyGroup.group_name, Subject.subject_name, Case.risk_case_id)
              .select_from(ranked).where(latest.position == 1)
              .join(Student, Student.student_id == latest.student_id)
              .join(StudyGroup, StudyGroup.group_id == Student.group_id)
              .join(Subject, Subject.subject_id == latest.subject_id)
-             .outerjoin(cases, cases.c.prediction_id == latest.prediction_id))
+             .outerjoin(Case, Case.prediction_id == latest.prediction_id))
     if risk_level is not None:
         query = query.where(latest.risk_level == risk_level)
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0

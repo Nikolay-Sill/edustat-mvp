@@ -153,6 +153,23 @@ def test_risk_level_uses_thresholds_from_config(client, db, active_model, monkey
     assert [p.risk_level for p in latest] == ["HIGH", "HIGH"]
 
 
+def test_cases_after_sync_and_recalculation(client, db, active_model, monkeypatch):
+    """FR-13, US-02: синхронизация создаёт случаи, ручной пересчёт обновляет их без повторной рассылки."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "risk_threshold_medium", 0.001)
+    monkeypatch.setattr(settings, "risk_threshold_high", 0.002)
+    sync(client, db)
+    cases = text("SELECT risk_case_id, prediction_id FROM analytics.risk_case ORDER BY risk_case_id")
+    initial = dict(db.execute(cases).all())
+    assert len(initial) == 2
+    assert client.post(f"{API}/predictions/recalculate", json={}).status_code == 202
+    updated = dict(db.execute(cases).all())
+    assert updated.keys() == initial.keys()
+    assert set(updated.values()) == {p.prediction_id for p in predictions(db)[-2:]}
+    assert set(updated.values()).isdisjoint(initial.values())
+    assert db.scalar(text("SELECT count(*) FROM notification.notification WHERE type='RISK_DETECTED'")) == 2
+
+
 def test_level_is_computed_from_rounded_probability():
     """FR-08: вероятность хранится с 3 знаками (NUMERIC(4,3)); уровень по ней же — 0,3996 → 0,400 HIGH."""
     t = Thresholds(medium=0.30, high=0.40)
