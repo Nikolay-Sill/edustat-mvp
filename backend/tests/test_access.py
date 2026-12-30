@@ -60,7 +60,8 @@ def test_protected_routes(anonymous, accounts, db):
                 assert not operation.get("security")
                 continue
             assert operation["security"] == [{"bearerAuth": []}]
-            url = path.format(group_id=1, student_id=1, risk_case_id=1, notification_id=1)
+            url = path.format(report_id="00000000-0000-0000-0000-000000000001", group_id=1,
+                              student_id=1, risk_case_id=1, notification_id=1)
             assert anonymous.request(method, url, json={}).status_code == 401
     user_id = db.scalar(select(AppUser.user_id).filter_by(login="orlov"))
     past = datetime.now(UTC) - timedelta(hours=1)

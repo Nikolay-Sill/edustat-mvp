@@ -18,8 +18,15 @@ from app.core.db import get_sessionmaker
 from app.core.errors import register_error_handlers
 from app.integration.router import router as integration_router
 from app.notifications.router import router as notifications_router
+from app.reporting.router import router as reporting_router
+from app.reporting.service import cleanup
 from app.risk_cases.router import router as cases_router
 from app.risk_cases.service import remind_overdue
+
+
+def clean_reports(startup: bool = False) -> None:
+    with get_sessionmaker().begin() as db:
+        cleanup(db, startup)
 
 
 def check_reminders() -> None:
@@ -31,6 +38,10 @@ async def reminders() -> None:
     while True:
         await asyncio.sleep(60)
         try:
+            await anyio.to_thread.run_sync(clean_reports)
+        except Exception:
+            logging.getLogger("edustat").exception("Ошибка очистки отчётов")
+        try:
             await anyio.to_thread.run_sync(check_reminders)
         except Exception:
             logging.getLogger("edustat").exception("Ошибка проверки просроченных случаев")
@@ -39,6 +50,7 @@ async def reminders() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with anyio.create_task_group() as tasks:
+        await anyio.to_thread.run_sync(clean_reports, True)
         tasks.start_soon(reminders)
         try:
             yield
@@ -64,6 +76,7 @@ def create_app() -> FastAPI:
     app.include_router(integration_router, prefix=settings.api_prefix)
     app.include_router(analytics_router, prefix=settings.api_prefix)
     app.include_router(risk_groups_router, prefix=settings.api_prefix)
+    app.include_router(reporting_router, prefix=settings.api_prefix)
     app.include_router(cases_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)
     app.openapi = lambda: _openapi_without_422(app)
@@ -81,6 +94,10 @@ OPERATION_ROLES = {
     "getGroupMetrics": ACADEMIC_ROLES,
     "listRiskGroup": ACADEMIC_ROLES,
     "listRiskCases": ACADEMIC_ROLES,
+    "createReport": ACADEMIC_ROLES,
+    "getReport": ACADEMIC_ROLES,
+    "downloadReport": ACADEMIC_ROLES,
+    "getRiskCase": ACADEMIC_ROLES,
     "updateRiskCase": ACADEMIC_ROLES,
     "listNotifications": STAFF_ROLES,
     "markNotificationRead": STAFF_ROLES,

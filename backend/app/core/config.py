@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     test_database_url: str = "postgresql+psycopg://edustat:edustat@localhost:55432/edustat_test"
     # При локальном запуске без .env перезапуск процесса аннулирует выданные токены.
     jwt_secret: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_hex(32)), min_length=32)
+    report_dir: Path = REPO_ROOT / "reports_out"
     log_level: str = "INFO"
 
     # Префикс API из раздела servers в edustat-openapi.yaml

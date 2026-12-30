@@ -2,7 +2,7 @@
 POST /predictions/recalculate из edustat-openapi.yaml."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -56,7 +56,14 @@ class RiskDistribution(BaseModel):
     HIGH: int = 0
 
 
+class WeeklyMetric(BaseModel):
+    week_start: date
+    avg_score_pct: float | None = None
+    avg_actions_per_student: float
+
+
 class GroupMetrics(BaseModel):
+    weekly_metrics: list[WeeklyMetric]
     group_id: int
     students_total: int
     avg_score_pct: float | None = Field(None, description="Средний балл в процентах от максимума")

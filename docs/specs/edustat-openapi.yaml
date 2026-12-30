@@ -420,6 +420,26 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /risk-cases/{risk_case_id}:
+    get:
+      tags: [RiskCases]
+      operationId: getRiskCase
+      summary: Карточка случая риска с доступными переходами
+      description: TEACHER видит свои случаи по действующим закреплениям, DEAN_OFFICE — только ESCALATED.
+      x-roles: [TEACHER, DEAN_OFFICE]
+      parameters:
+        - name: risk_case_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Карточка случая
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskCase' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [RiskCases]
       summary: Обновить статус случая риска
@@ -496,7 +516,7 @@ paths:
     get:
       tags: [Reports]
       summary: Статус отчёта
-      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Проверяется право доступа к запрошенному отчёту.
+      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Доступ к отчёту имеет только автор при сохранении прав на данные.
       operationId: getReport
       x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
@@ -515,14 +535,14 @@ paths:
     get:
       tags: [Reports]
       summary: Скачать готовый отчёт
-      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Проверяется право доступа к запрошенному отчёту.
+      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Доступ к отчёту имеет только автор при сохранении прав на данные.
       operationId: downloadReport
       x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/ReportId'
       responses:
         '302':
-          description: Перенаправление на временную ссылку (действует 15 минут)
+          description: Перенаправление на временную ссылку (до 15 минут, в пределах 7 дней с готовности)
           headers:
             Location:
               schema: { type: string, format: uri }
@@ -845,11 +865,23 @@ components:
           items: { $ref: '#/components/schemas/RiskFactor' }
         calculated_at: { type: string, format: date-time }
 
+    WeeklyMetric:
+      type: object
+      required: [week_start, avg_actions_per_student]
+      properties:
+        week_start: { type: string, format: date, description: Понедельник в UTC }
+        avg_score_pct: { type: number, description: Средний балл за неделю при наличии оценок }
+        avg_actions_per_student: { type: number, description: Число действий за неделю на студента группы }
+
     GroupMetrics:
       type: object
       properties:
         group_id: { type: integer }
         students_total: { type: integer }
+        weekly_metrics:
+          type: array
+          description: Восемь недель до даты среза включительно. Последняя неделя может быть неполной.
+          items: { $ref: '#/components/schemas/WeeklyMetric' }
         avg_score_pct: { type: number, description: Средний балл в процентах от максимума }
         avg_hours_in_lms_week: { type: number }
         risk_distribution:
@@ -872,6 +904,10 @@ components:
         status: { $ref: '#/components/schemas/RiskCaseStatus' }
         measure: { type: string, nullable: true }
         comment: { type: string, nullable: true }
+        allowed_transitions:
+          type: array
+          description: Доступные текущему сотруднику переходы
+          items: { $ref: '#/components/schemas/RiskCaseStatus' }
         dean_decision: { type: string, nullable: true, description: Решение деканата при закрытии эскалации }
         created_at: { type: string, format: date-time }
         closed_at: { type: string, format: date-time, nullable: true }
@@ -888,10 +924,12 @@ components:
       type: object
       required: [report_type, format]
       properties:
-        report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE, FACULTY_OVERVIEW] }
-        format: { type: string, enum: [PDF, XLSX] }
+        report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE] }
+        format: { type: string, enum: [XLSX] }
         filters:
           type: object
+          description: Даты включительно по UTC. Для сводки — даты прогнозов, для успеваемости — оценки и действия до даты симуляции. Без фильтров берутся все доступные данные.
+          additionalProperties: false
           properties:
             group_ids:
               type: array
@@ -907,8 +945,8 @@ components:
       required: [report_id, status]
       properties:
         report_id: { type: string, format: uuid }
-        report_type: { type: string }
-        format: { type: string }
+        report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE] }
+        format: { type: string, enum: [XLSX] }
         status: { type: string, enum: [QUEUED, IN_PROGRESS, READY, FAILED] }
         created_at: { type: string, format: date-time }
         ready_at: { type: string, format: date-time, nullable: true }

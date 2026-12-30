@@ -13,7 +13,8 @@ from app.academic.models import Student as StudentModel
 from app.academic.models import StudyGroup
 from app.analytics import prediction, schemas
 from app.analytics.risk_groups import load_factors
-from app.auth.access import AcademicStaff, check_access, require_admin
+from app.analytics.weekly import monday, weekly_metrics
+from app.auth.access import AcademicStaff, assignments, check_access, require_admin
 from app.core.db import SessionFactory, get_db, get_session_factory
 from app.core.errors import ProblemException
 from app.core.schemas import PROBLEM_RESPONSES
@@ -114,7 +115,13 @@ def get_group_metrics(group_id: int, db: DbSession, as_of: SimulationDate, staff
     distribution = dict.fromkeys(_LEVELS, 0)
     for _, level, _ in by_student:
         distribution[_LEVELS[level]] += 1
+    pairs = None
+    if staff.role == "TEACHER":
+        pairs = [(g, s) for g, s in db.execute(assignments(staff, group_id, subject_id))]
+    weeks = weekly_metrics(db, [group_id], pairs, [subject_id] if subject_id is not None else [],
+                           monday(as_of) - timedelta(weeks=7), as_of)
     return schemas.GroupMetrics(
+        weekly_metrics=weeks[group_id],
         group_id=group_id, students_total=students_total,
         avg_score_pct=float(avg_score) if avg_score is not None else None,
         risk_distribution=schemas.RiskDistribution(**distribution),
