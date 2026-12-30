@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -81,18 +81,34 @@ def anonymous(db: Session) -> Iterator[TestClient]:
     app.dependency_overrides.clear()
 
 
-@pytest.fixture
-def client(anonymous: TestClient, db: Session) -> TestClient:
-    """Для тестов предыдущих этапов — сотрудник с полным доступом, с настоящим JWT."""
-    admin = Staff(full_name="Тест", email="test-admin@example.org", department="ИТ", role="ADMIN",
-                  keycloak_user_id=uuid.uuid4())
-    db.add(admin)
-    db.flush()
-    user = AppUser(staff_id=admin.staff_id, login="test-admin", password_hash="!")
+def role_client(db: Session, role: str) -> TestClient:
+    """Отдельный клиент с настоящим JWT. Заголовки других ролей остаются без изменений."""
+    if role == "TEACHER":
+        staff = db.scalar(select(Staff).filter_by(email="smirnov@edu.example.ru"))
+    else:
+        staff = Staff(full_name="Тест", email=f"test-{role}@example.org", department="Тест",
+                      role=role, keycloak_user_id=uuid.uuid4())
+        db.add(staff)
+        db.flush()
+    user = AppUser(staff_id=staff.staff_id, login=f"test-{role}", password_hash="!")
     db.add(user)
     db.flush()
-    anonymous.headers["Authorization"] = f"Bearer {issue_token(user.user_id)}"
-    return anonymous
+    return TestClient(app, headers={"Authorization": f"Bearer {issue_token(user.user_id)}"})
+
+
+@pytest.fixture
+def teacher_client(anonymous, db, seeded):
+    return role_client(db, "TEACHER")
+
+
+@pytest.fixture
+def dean_client(anonymous, db):
+    return role_client(db, "DEAN_OFFICE")
+
+
+@pytest.fixture
+def admin_client(anonymous, db):
+    return role_client(db, "ADMIN")
 
 
 @pytest.fixture

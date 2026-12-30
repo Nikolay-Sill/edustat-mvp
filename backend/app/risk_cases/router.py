@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, tuple_
 
 from app.academic.models import Student
-from app.auth.access import CurrentStaff, DbSession, assignments, check_access
+from app.auth.access import AcademicStaff, DbSession, assignments, check_access
 from app.core.errors import ProblemException
 from app.core.pagination import Page, PageParams, page_params, paginate
 from app.core.schemas import PROBLEM_RESPONSES
@@ -40,7 +40,7 @@ class RiskCaseUpdate(BaseModel):
 
 @router.get("/risk-cases", operation_id="listRiskCases", summary="Случаи риска",
             responses=PROBLEM_RESPONSES(401, 403))
-def list_cases(db: DbSession, staff: CurrentStaff, paging: Annotated[PageParams, Depends(page_params)],
+def list_cases(db: DbSession, staff: AcademicStaff, paging: Annotated[PageParams, Depends(page_params)],
                status: RiskCaseStatus | None = None) -> Page[RiskCase]:
     stmt = select(Case)
     if staff.role == "TEACHER":
@@ -58,7 +58,7 @@ def list_cases(db: DbSession, staff: CurrentStaff, paging: Annotated[PageParams,
 
 @router.patch("/risk-cases/{risk_case_id}", operation_id="updateRiskCase", summary="Обновить статус случая",
               responses=PROBLEM_RESPONSES(400, 401, 403, 404, 409))
-def update_case(risk_case_id: int, data: RiskCaseUpdate, db: DbSession, staff: CurrentStaff) -> RiskCase:
+def update_case(risk_case_id: int, data: RiskCaseUpdate, db: DbSession, staff: AcademicStaff) -> RiskCase:
     case = db.get(Case, risk_case_id, with_for_update=True, populate_existing=True)
     if case is None:
         raise ProblemException(404, "Случай риска не найден")

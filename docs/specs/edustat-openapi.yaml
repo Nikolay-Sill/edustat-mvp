@@ -5,6 +5,8 @@ info:
   description: |
     Внешний REST API системы предиктивной аналитики успеваемости EduStat.
     В MVP все методы, кроме POST /auth/login, требуют JWT сотрудника.
+    x-roles перечисляет допустимые роли MVP. Пустой список у входа означает публичный доступ.
+    После проверки роли применяются ограничения по закреплениям и получателю.
     Формат данных — JSON, имена полей — snake_case, даты — ISO 8601 (UTC).
     Ошибки возвращаются в формате RFC 7807 (application/problem+json).
 servers:
@@ -36,7 +38,9 @@ paths:
   /auth/login:
     post:
       tags: [Auth]
+      description: Публичный вход по логину и паролю.
       operationId: login
+      x-roles: []
       summary: Вход сотрудника по паролю
       security: []
       requestBody:
@@ -63,6 +67,7 @@ paths:
       summary: Список учебных групп
       description: TEACHER видит только группы, где ведёт дисциплины. DEAN_OFFICE и ADMIN — все группы.
       operationId: listGroups
+      x-roles: [TEACHER, DEAN_OFFICE, ADMIN]
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Size'
@@ -88,7 +93,9 @@ paths:
     get:
       tags: [Academic]
       summary: Список студентов с фильтрами
+      description: TEACHER видит студентов своих групп, DEAN_OFFICE — всех. ADMIN получает 403.
       operationId: listStudents
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Size'
@@ -132,8 +139,9 @@ paths:
     get:
       tags: [Academic]
       summary: Карточка студента
-      description: STUDENT может запросить только свою карточку.
+      description: TEACHER видит студентов своих групп, DEAN_OFFICE — всех. ADMIN получает 403.
       operationId: getStudent
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/StudentId'
       responses:
@@ -150,7 +158,9 @@ paths:
     get:
       tags: [Academic]
       summary: Список дисциплин
+      description: TEACHER видит свои дисциплины, DEAN_OFFICE и ADMIN — все.
       operationId: listSubjects
+      x-roles: [TEACHER, DEAN_OFFICE, ADMIN]
       parameters:
         - name: group_id
           in: query
@@ -172,7 +182,9 @@ paths:
     get:
       tags: [Activity]
       summary: Цифровой след студента
+      description: TEACHER имеет доступ по закреплениям группы и дисциплины, DEAN_OFFICE — без ограничений. ADMIN получает 403.
       operationId: listStudentActivities
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/StudentId'
         - name: subject_id
@@ -208,7 +220,9 @@ paths:
     get:
       tags: [Activity]
       summary: Результаты контрольных мероприятий студента
+      description: TEACHER имеет доступ по закреплениям группы и дисциплины, DEAN_OFFICE — без ограничений. ADMIN получает 403.
       operationId: listStudentExamResults
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/StudentId'
         - name: subject_id
@@ -233,7 +247,9 @@ paths:
     get:
       tags: [Analytics]
       summary: История прогнозов студента
+      description: TEACHER имеет доступ по закреплениям группы и дисциплины, DEAN_OFFICE — без ограничений. ADMIN получает 403.
       operationId: listStudentPredictions
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/StudentId'
         - name: subject_id
@@ -264,8 +280,9 @@ paths:
       summary: Студенты группы риска
       description: |
         Возвращает последний прогноз по каждой паре «студент — дисциплина».
-        TEACHER получает только свои группы и дисциплины, иначе 403.
+        TEACHER получает только свои группы и дисциплины, иначе 403. DEAN_OFFICE видит все, ADMIN получает 403.
       operationId: listRiskGroup
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - name: group_id
           in: query
@@ -325,7 +342,9 @@ paths:
     get:
       tags: [Analytics]
       summary: Сводные показатели группы для дашборда
+      description: TEACHER имеет доступ по закреплениям группы и дисциплины, DEAN_OFFICE — без ограничений. ADMIN получает 403.
       operationId: getGroupMetrics
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - name: group_id
           in: path
@@ -349,6 +368,7 @@ paths:
       tags: [Analytics]
       summary: Принудительный пересчёт прогнозов (ADMIN)
       operationId: recalculatePredictions
+      x-roles: [ADMIN]
       requestBody:
         required: true
         content:
@@ -376,6 +396,7 @@ paths:
       summary: Случаи риска, закреплённые за пользователем
       description: TEACHER видит свои случаи, DEAN_OFFICE — случаи в статусе ESCALATED.
       operationId: listRiskCases
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - name: status
           in: query
@@ -408,6 +429,7 @@ paths:
         ESCALATED → RESOLVED (DEAN_OFFICE, фиксирует принятое решение из comment в dean_decision).
         Для FALSE_POSITIVE, ESCALATED и перехода ESCALATED → RESOLVED комментарий обязателен.
       operationId: updateRiskCase
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - name: risk_case_id
           in: path
@@ -441,7 +463,9 @@ paths:
     post:
       tags: [Reports]
       summary: Заказать формирование отчёта (асинхронно)
+      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403.
       operationId: createReport
+      x-roles: [TEACHER, DEAN_OFFICE]
       requestBody:
         required: true
         content:
@@ -472,7 +496,9 @@ paths:
     get:
       tags: [Reports]
       summary: Статус отчёта
+      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Проверяется право доступа к запрошенному отчёту.
       operationId: getReport
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/ReportId'
       responses:
@@ -482,13 +508,16 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Report' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /reports/{report_id}/file:
     get:
       tags: [Reports]
       summary: Скачать готовый отчёт
+      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Проверяется право доступа к запрошенному отчёту.
       operationId: downloadReport
+      x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/ReportId'
       responses:
@@ -498,6 +527,7 @@ paths:
             Location:
               schema: { type: string, format: uri }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: Отчёт ещё не готов
@@ -510,6 +540,7 @@ paths:
       tags: [Integration]
       summary: Журнал синхронизаций с LMS (ADMIN)
       operationId: listSyncJobs
+      x-roles: [ADMIN]
       parameters:
         - name: status
           in: query
@@ -535,6 +566,7 @@ paths:
       tags: [Integration]
       summary: Запустить внеплановую синхронизацию (ADMIN)
       operationId: startSyncJob
+      x-roles: [ADMIN]
       requestBody:
         required: true
         content:
@@ -563,7 +595,9 @@ paths:
     get:
       tags: [Notifications]
       summary: Уведомления текущего пользователя
+      description: Все сотрудники видят только собственные уведомления.
       operationId: listNotifications
+      x-roles: [TEACHER, DEAN_OFFICE, ADMIN]
       parameters:
         - name: unread_only
           in: query
@@ -585,7 +619,9 @@ paths:
     patch:
       tags: [Notifications]
       summary: Отметить уведомление прочитанным
+      description: Все сотрудники меняют только собственные уведомления. Чужой идентификатор даёт 404.
       operationId: markNotificationRead
+      x-roles: [TEACHER, DEAN_OFFICE, ADMIN]
       parameters:
         - name: notification_id
           in: path
@@ -798,7 +834,11 @@ components:
         risk_probability: { type: number }
         risk_level: { $ref: '#/components/schemas/RiskLevel' }
         predicted_grade: { type: number }
-        risk_case_id: { type: integer, format: int64, nullable: true }
+        risk_case_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: Только для доступного пользователю случая риска.
         top_factors:
           type: array
           maxItems: 3

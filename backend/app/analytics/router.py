@@ -13,7 +13,7 @@ from app.academic.models import Student as StudentModel
 from app.academic.models import StudyGroup
 from app.analytics import prediction, schemas
 from app.analytics.risk_groups import load_factors
-from app.auth.access import CurrentStaff, check_access, require_admin
+from app.auth.access import AcademicStaff, check_access, require_admin
 from app.core.db import SessionFactory, get_db, get_session_factory
 from app.core.errors import ProblemException
 from app.core.schemas import PROBLEM_RESPONSES
@@ -33,7 +33,7 @@ _LEVELS = ["LOW", "MEDIUM", "HIGH"]
             response_model_exclude_none=True, operation_id="listStudentPredictions",
             summary="История прогнозов студента", responses=PROBLEM_RESPONSES(400, 401, 403, 404))
 def list_student_predictions(
-        student_id: int, db: DbSession, staff: CurrentStaff,
+        student_id: int, db: DbSession, staff: AcademicStaff,
         subject_id: Annotated[int | None, Query()] = None,
         only_last: Annotated[bool, Query(description="Вернуть только последний прогноз по каждой "
                                                      "дисциплине")] = True) -> schemas.PredictionList:
@@ -70,7 +70,7 @@ def list_student_predictions(
 @router.get("/groups/{group_id}/metrics", response_model=schemas.GroupMetrics,
             response_model_exclude_none=True, operation_id="getGroupMetrics",
             summary="Сводные показатели группы для дашборда", responses=PROBLEM_RESPONSES(400, 401, 403, 404))
-def get_group_metrics(group_id: int, db: DbSession, as_of: SimulationDate, staff: CurrentStaff,
+def get_group_metrics(group_id: int, db: DbSession, as_of: SimulationDate, staff: AcademicStaff,
                       subject_id: Annotated[int | None, Query()] = None) -> schemas.GroupMetrics:
     """Распределение по уровням считается по студентам: у студента берётся последний прогноз
     по каждой дисциплине, а без фильтра subject_id — самый высокий уровень из них. Так сумма

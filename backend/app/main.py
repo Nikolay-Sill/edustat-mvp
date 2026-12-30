@@ -11,6 +11,7 @@ from fastapi.openapi.utils import get_openapi
 from app.academic.router import router as academic_router
 from app.analytics.risk_groups import router as risk_groups_router
 from app.analytics.router import router as analytics_router
+from app.auth.access import ACADEMIC_ROLES, STAFF_ROLES
 from app.auth.router import router as auth_router
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
@@ -69,6 +70,26 @@ def create_app() -> FastAPI:
     return app
 
 
+# Публичный вход не требует роли. Остальные операции перечислены явно.
+OPERATION_ROLES = {
+    "login": (),
+    "listGroups": STAFF_ROLES,
+    "listSubjects": STAFF_ROLES,
+    "listStudents": ACADEMIC_ROLES,
+    "getStudent": ACADEMIC_ROLES,
+    "listStudentPredictions": ACADEMIC_ROLES,
+    "getGroupMetrics": ACADEMIC_ROLES,
+    "listRiskGroup": ACADEMIC_ROLES,
+    "listRiskCases": ACADEMIC_ROLES,
+    "updateRiskCase": ACADEMIC_ROLES,
+    "listNotifications": STAFF_ROLES,
+    "markNotificationRead": STAFF_ROLES,
+    "listSyncJobs": ("ADMIN",),
+    "startSyncJob": ("ADMIN",),
+    "recalculatePredictions": ("ADMIN",),
+}
+
+
 def _openapi_without_422(app: FastAPI) -> dict:
     """FastAPI сам дописывает в документацию ответ 422, но ошибки валидации мы отдаём как 400
     (responses/BadRequest в спецификации). Убираем 422, чтобы Swagger UI не расходился с контрактом."""
@@ -77,6 +98,12 @@ def _openapi_without_422(app: FastAPI) -> dict:
                              routes=app.routes)
         for path_item in schema["paths"].values():
             for operation in path_item.values():
+                roles = OPERATION_ROLES[operation["operationId"]]
+                operation["x-roles"] = list(roles)
+                if not roles:
+                    operation["security"] = []
+                access = "Доступно для " + ", ".join(roles) if roles else "Публичный вход"
+                operation["description"] = (access + ".\n\n" + operation.get("description", "")).strip()
                 operation.get("responses", {}).pop("422", None)
         for name in ("HTTPValidationError", "ValidationError"):
             schema.get("components", {}).get("schemas", {}).pop(name, None)

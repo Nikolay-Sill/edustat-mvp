@@ -61,7 +61,7 @@ def model_dir(tmp_path_factory):
 
 
 @pytest.fixture
-def lms(client, db, monkeypatch, model_dir):
+def lms(admin_client, db, monkeypatch, model_dir):
     """Контингент мини-набора, подмена коннектора и фоновой сессии, каталог моделей тестов."""
     import_contingent(db, FIXTURE_DIR, PRESENTATIONS, day(90))
     state = {"simulation_date": day(20)}
@@ -77,8 +77,8 @@ def active_model(db, lms):
     return register_model_version(db, "catboost", "9.9", 0.85, activate=True)
 
 
-def sync(client, db, **body) -> SyncJob:
-    response = client.post(f"{API}/sync-jobs", json={"lms_source": "oulad", **body})
+def sync(admin_client, db, **body) -> SyncJob:
+    response = admin_client.post(f"{API}/sync-jobs", json={"lms_source": "oulad", **body})
     assert response.status_code == 202, response.text
     db.expire_all()
     job = db.get(SyncJob, response.json()["sync_job_id"])
@@ -104,9 +104,9 @@ def pairs_in_scope(db) -> set[tuple[int, int]]:
 
 # --- FR-07: прогноз после каждой успешной синхронизации --------------------------------------------
 
-def test_sync_creates_prediction_for_every_pair(client, db, active_model):
+def test_sync_creates_prediction_for_every_pair(admin_client, db, active_model):
     """FR-07: после успешной синхронизации у каждой пары «студент — дисциплина» есть прогноз."""
-    sync(client, db)
+    sync(admin_client, db)
 
     rows = predictions(db)
     assert {(p.student_id, p.subject_id) for p in rows} == pairs_in_scope(db)
@@ -114,12 +114,12 @@ def test_sync_creates_prediction_for_every_pair(client, db, active_model):
     assert all(0 <= p.risk_probability <= 1 for p in rows)
 
 
-def test_incremental_sync_recalculates_only_affected_students(client, db, lms, active_model):
+def test_incremental_sync_recalculates_only_affected_students(admin_client, db, lms, active_model):
     """FR-07, сценарий 1 (раздел 5.6.1): пересчёт только по студентам с новыми данными.
     День 21–26 приносит одно действие студента 1001 (день 25) — у 1002 прогноз не пересчитывается."""
-    sync(client, db)
+    sync(admin_client, db)
     lms["simulation_date"] = day(26)
-    sync(client, db)
+    sync(admin_client, db)
 
     by_student = {}
     for p in predictions(db):
@@ -127,18 +127,18 @@ def test_incremental_sync_recalculates_only_affected_students(client, db, lms, a
     assert by_student == {student_id(db, "1001"): 2, student_id(db, "1002"): 1}
 
 
-def test_sync_without_new_records_does_not_recalculate(client, db, active_model):
+def test_sync_without_new_records_does_not_recalculate(admin_client, db, active_model):
     """FR-07: повторная синхронизация без новых записей — пересчитывать нечего."""
-    sync(client, db)
-    assert sync(client, db).records_loaded == 0
+    sync(admin_client, db)
+    assert sync(admin_client, db).records_loaded == 0
     assert len(predictions(db)) == 2
 
 
 # --- FR-08: уровни по порогам из конфига -----------------------------------------------------------
 
-def test_risk_level_uses_thresholds_from_config(client, db, active_model, monkeypatch):
+def test_risk_level_uses_thresholds_from_config(admin_client, db, active_model, monkeypatch):
     """FR-08: уровень прогноза — по порогам EDUSTAT_RISK_THRESHOLD_* (по умолчанию 0,30 / 0,40)."""
-    sync(client, db)
+    sync(admin_client, db)
     defaults = Thresholds.from_settings()
     assert (defaults.medium, defaults.high) == (0.30, 0.40)
     for p in predictions(db):
@@ -148,21 +148,21 @@ def test_risk_level_uses_thresholds_from_config(client, db, active_model, monkey
     settings = get_settings()
     monkeypatch.setattr(settings, "risk_threshold_medium", 0.001)
     monkeypatch.setattr(settings, "risk_threshold_high", 0.002)
-    assert client.post(f"{API}/predictions/recalculate", json={}).status_code == 202
+    assert admin_client.post(f"{API}/predictions/recalculate", json={}).status_code == 202
     latest = predictions(db)[-2:]
     assert [p.risk_level for p in latest] == ["HIGH", "HIGH"]
 
 
-def test_cases_after_sync_and_recalculation(client, db, active_model, monkeypatch):
+def test_cases_after_sync_and_recalculation(admin_client, db, active_model, monkeypatch):
     """FR-13, US-02: синхронизация создаёт случаи, ручной пересчёт обновляет их без повторной рассылки."""
     settings = get_settings()
     monkeypatch.setattr(settings, "risk_threshold_medium", 0.001)
     monkeypatch.setattr(settings, "risk_threshold_high", 0.002)
-    sync(client, db)
+    sync(admin_client, db)
     cases = text("SELECT risk_case_id, prediction_id FROM analytics.risk_case ORDER BY risk_case_id")
     initial = dict(db.execute(cases).all())
     assert len(initial) == 2
-    assert client.post(f"{API}/predictions/recalculate", json={}).status_code == 202
+    assert admin_client.post(f"{API}/predictions/recalculate", json={}).status_code == 202
     updated = dict(db.execute(cases).all())
     assert updated.keys() == initial.keys()
     assert set(updated.values()) == {p.prediction_id for p in predictions(db)[-2:]}
@@ -178,9 +178,9 @@ def test_level_is_computed_from_rounded_probability():
 
 # --- FR-09: три главных фактора через SHAP ---------------------------------------------------------
 
-def test_each_prediction_has_three_factors_with_codes_and_units(client, db, active_model):
+def test_each_prediction_has_three_factors_with_codes_and_units(admin_client, db, active_model):
     """FR-09: три фактора на прогноз — коды признаков (activity_drop_14d, …) и единицы RiskFactor.unit."""
-    sync(client, db)
+    sync(admin_client, db)
     for p in predictions(db):
         factors = db.scalars(select(PredictionFactor).where(PredictionFactor.prediction_id == p.prediction_id)
                              .order_by(PredictionFactor.rank)).all()
@@ -192,9 +192,9 @@ def test_each_prediction_has_three_factors_with_codes_and_units(client, db, acti
             assert f.unit in {"ratio", "count", "percent", "hours"}
 
 
-def test_factors_are_features_with_largest_shap(client, db, active_model):
+def test_factors_are_features_with_largest_shap(admin_client, db, active_model):
     """FR-09: факторы — признаки с наибольшим вкладом SHAP в прогноз, value — значение признака."""
-    sync(client, db)
+    sync(admin_client, db)
     active = prediction.load_active_model(db)
     features = compute_features(load_feature_inputs(db, day(20)))
     _, shap = prediction.score(active, features)
@@ -223,38 +223,39 @@ def test_top_factors_prefer_risk_raising_and_skip_missing_values():
 
 # --- FR-10: история прогнозов с версией модели ------------------------------------------------------
 
-def test_history_keeps_every_prediction_with_model_version(client, db, active_model, model_dir):
+def test_prediction_history_with_model_version(admin_client, dean_client, db, active_model, model_dir):
     """FR-10: пересчёт не перезаписывает прогноз, а добавляет новый; у каждого — своя версия модели."""
-    sync(client, db)
+    sync(admin_client, db)
     shutil.copy(model_dir / "catboost-9.9.cbm", model_dir / "catboost-9.10.cbm")
     newer = register_model_version(db, "catboost", "9.10", 0.86, activate=True)
-    assert client.post(f"{API}/predictions/recalculate", json={}).status_code == 202
+    assert admin_client.post(f"{API}/predictions/recalculate", json={}).status_code == 202
 
     rows = predictions(db)
     assert len(rows) == 4
     assert {p.model_version_id for p in rows} == {active_model.model_version_id, newer.model_version_id}
 
     sid = student_id(db, "1001")
-    history = client.get(f"{API}/students/{sid}/predictions", params={"only_last": "false"}).json()["items"]
+    url = f"{API}/students/{sid}/predictions"
+    history = dean_client.get(url, params={"only_last": "false"}).json()["items"]
     assert [p["model_version"] for p in history] == ["catboost-9.10", "catboost-9.9"]
-    last = client.get(f"{API}/students/{sid}/predictions").json()["items"]
+    last = dean_client.get(f"{API}/students/{sid}/predictions").json()["items"]
     assert [p["prediction_id"] for p in last] == [history[0]["prediction_id"]]
     assert len(last[0]["top_factors"]) == 3
 
 
 # --- Раздел 4.5: состояние «Ошибка расчёта» --------------------------------------------------------
 
-def test_too_little_data_no_prediction_and_reason_logged(client, db, lms, active_model, caplog):
+def test_too_little_data_logs_reason(admin_client, dean_client, db, lms, active_model, caplog):
     """Раздел 4.5, Рисунок 4.9: на 5-й день у курса ещё нет заданий со сроком — данных мало.
     Прогноз не сохраняется и не показывается, причина пишется в лог."""
     lms["simulation_date"] = day(5)
     caplog.set_level(logging.WARNING, logger=ANALYTICS_LOGGER)
 
-    assert sync(client, db).records_loaded > 0
+    assert sync(admin_client, db).records_loaded > 0
 
     assert predictions(db) == []
     sid = student_id(db, "1001")
-    assert client.get(f"{API}/students/{sid}/predictions").json() == {"items": []}
+    assert dean_client.get(f"{API}/students/{sid}/predictions").json() == {"items": []}
     messages = [r.getMessage() for r in caplog.records if r.name == ANALYTICS_LOGGER]
     assert any("Ошибка расчёта" in m and prediction.NO_DUE_ASSESSMENTS in m for m in messages)
 
@@ -274,7 +275,7 @@ def test_course_without_activity_is_insufficient_but_inactive_student_is_not():
                                                              30: prediction.COURSE_NOT_RUNNING}
 
 
-def test_probability_out_of_range_is_not_saved(client, db, active_model, monkeypatch, caplog):
+def test_probability_out_of_range_is_not_saved(admin_client, db, active_model, monkeypatch, caplog):
     """Раздел 4.5: вероятность вне [0; 1] (или NaN) не проходит проверку — прогноз не сохраняется."""
     real_score = prediction.score
 
@@ -284,65 +285,67 @@ def test_probability_out_of_range_is_not_saved(client, db, active_model, monkeyp
 
     monkeypatch.setattr(prediction, "score", broken_score)
     caplog.set_level(logging.WARNING, logger=ANALYTICS_LOGGER)
-    sync(client, db)
+    sync(admin_client, db)
 
     assert predictions(db) == []
     assert sum(prediction.BAD_PROBABILITY in r.getMessage() for r in caplog.records) == 2
     assert prediction.probability_is_valid(0.0) and prediction.probability_is_valid(1.0)
 
 
-def test_without_active_model_sync_succeeds_and_error_is_logged(client, db, lms, caplog):
+def test_without_active_model_sync_succeeds_and_error_is_logged(admin_client, db, lms, caplog):
     """FR-07, раздел 4.5: нет активной модели — синхронизация всё равно SUCCESS, прогнозов нет,
     причина в логе. Ошибка прогноза не откатывает загруженные данные."""
     caplog.set_level(logging.ERROR, logger=ANALYTICS_LOGGER)
-    sync(client, db)
+    sync(admin_client, db)
     assert predictions(db) == []
     assert any("Ошибка расчёта" in r.getMessage() for r in caplog.records if r.name == ANALYTICS_LOGGER)
 
 
 # --- API -----------------------------------------------------------------------------------------
 
-def test_recalculate_returns_202_with_task_id_and_respects_scope(client, db, active_model):
+def test_recalculate_returns_202_with_task_id_and_respects_scope(admin_client, db, active_model):
     """FR-07: POST /predictions/recalculate — 202 и task_id, расчёт в фоне; group_id и subject_id
     ограничивают область пересчёта."""
-    sync(client, db)
+    sync(admin_client, db)
     group_id = db.scalar(text("SELECT group_id FROM academic.student WHERE lms_external_id = '1001'"))
 
-    response = client.post(f"{API}/predictions/recalculate", json={"group_id": group_id})
+    response = admin_client.post(f"{API}/predictions/recalculate", json={"group_id": group_id})
     assert response.status_code == 202
     uuid.UUID(response.json()["task_id"])
     assert len(predictions(db)) == 4
 
     other_group = db.scalar(text("SELECT max(group_id) + 1 FROM academic.study_group"))
-    assert client.post(f"{API}/predictions/recalculate", json={"group_id": other_group}).status_code == 202
+    response = admin_client.post(f"{API}/predictions/recalculate", json={"group_id": other_group})
+    assert response.status_code == 202
     assert len(predictions(db)) == 4
 
 
-def test_recalculate_rejects_invalid_body(client, lms):
+def test_recalculate_rejects_invalid_body(admin_client, lms):
     """Ошибка в теле запроса — 400 в формате RFC 7807 (как во всём API)."""
-    response = client.post(f"{API}/predictions/recalculate", json={"group_id": "abc"})
+    response = admin_client.post(f"{API}/predictions/recalculate", json={"group_id": "abc"})
     assert response.status_code == 400
     assert response.headers["content-type"] == "application/problem+json"
 
 
-def test_predictions_filter_by_subject_and_unknown_student(client, db, active_model):
+def test_predictions_filter_by_subject_and_unknown_student(admin_client, dean_client, db, active_model):
     """FR-10: фильтр subject_id; несуществующий студент — 404."""
-    sync(client, db)
+    sync(admin_client, db)
     sid = student_id(db, "1001")
     subject_id = predictions(db)[0].subject_id
-    items = client.get(f"{API}/students/{sid}/predictions", params={"subject_id": subject_id}).json()["items"]
+    url = f"{API}/students/{sid}/predictions"
+    items = dean_client.get(url, params={"subject_id": subject_id}).json()["items"]
     assert [p["subject_id"] for p in items] == [subject_id]
-    unknown = client.get(f"{API}/students/{sid}/predictions", params={"subject_id": 999999})
+    unknown = dean_client.get(f"{API}/students/{sid}/predictions", params={"subject_id": 999999})
     assert unknown.json() == {"items": []}
-    assert client.get(f"{API}/students/999999/predictions").status_code == 404
+    assert dean_client.get(f"{API}/students/999999/predictions").status_code == 404
 
 
-def test_group_metrics(client, db, active_model):
+def test_group_metrics(admin_client, dean_client, db, active_model):
     """FR-06, FR-08: показатели группы — число студентов, средний балл (как метрика FR-06)
     и распределение по уровням по последнему прогнозу."""
-    sync(client, db)
+    sync(admin_client, db)
     group_id = db.scalar(text("SELECT group_id FROM academic.student WHERE lms_external_id = '1001'"))
-    body = client.get(f"{API}/groups/{group_id}/metrics").json()
+    body = dean_client.get(f"{API}/groups/{group_id}/metrics").json()
 
     students = db.scalar(text("SELECT count(*) FROM academic.student WHERE group_id = :g"), {"g": group_id})
     assert body["group_id"] == group_id and body["students_total"] == students
@@ -359,13 +362,13 @@ def test_group_metrics(client, db, active_model):
     assert "calculated_at" in body
     assert "avg_hours_in_lms_week" not in body   # часов в LMS нет в данных (deviations.md, п. 19)
 
-    assert client.get(f"{API}/groups/999999/metrics").status_code == 404
+    assert dean_client.get(f"{API}/groups/999999/metrics").status_code == 404
 
 
-def test_group_metrics_without_predictions(client, db, lms):
+def test_group_metrics_without_predictions(dean_client, db, lms):
     """Группа без прогнозов: распределение из нулей, даты расчёта нет."""
     group_id = db.scalar(text("SELECT min(group_id) FROM academic.study_group"))
-    body = client.get(f"{API}/groups/{group_id}/metrics").json()
+    body = dean_client.get(f"{API}/groups/{group_id}/metrics").json()
     assert body["risk_distribution"] == {"LOW": 0, "MEDIUM": 0, "HIGH": 0}
     assert "calculated_at" not in body
 
@@ -384,20 +387,20 @@ def test_analytics_operations_match_spec():
         assert "422" not in ours[API + path][method]["responses"]
 
 
-def test_analytics_responses_match_spec(client, db, active_model):
+def test_analytics_responses_match_spec(admin_client, dean_client, db, active_model):
     """Ответы трёх методов проходят валидацию схемами Prediction, GroupMetrics и ответом 202."""
-    sync(client, db)
+    sync(admin_client, db)
     sid = student_id(db, "1001")
     group_id = db.scalar(text("SELECT group_id FROM academic.student WHERE student_id = :s"), {"s": sid})
 
     for params in ({}, {"only_last": "false"}):
-        body = client.get(f"{API}/students/{sid}/predictions", params=params).json()
+        body = dean_client.get(f"{API}/students/{sid}/predictions", params=params).json()
         assert body["items"]
         assert_matches(body, response_schema("/students/{student_id}/predictions", "200"))
-    assert_matches(client.get(f"{API}/groups/{group_id}/metrics").json(),
+    assert_matches(dean_client.get(f"{API}/groups/{group_id}/metrics").json(),
                    response_schema("/groups/{group_id}/metrics", "200"))
 
     recalc = _inline_refs(spec()["paths"]["/predictions/recalculate"]["post"]["responses"]["202"])
     OAS30Validator(recalc["content"]["application/json"]["schema"]).validate(
-        client.post(f"{API}/predictions/recalculate", json={}).json())
+        admin_client.post(f"{API}/predictions/recalculate", json={}).json())
 

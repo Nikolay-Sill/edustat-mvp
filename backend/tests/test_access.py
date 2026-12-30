@@ -156,7 +156,7 @@ def test_filter_and_sort(anonymous, accounts, sample):
         assert anonymous.get(f"{RISK}?{query}").status_code == 400
 
 
-def test_linked_case(client, db, sample):
+def test_linked_case(anonymous, accounts, db, sample):
     """FR-12: оценка и идентификатор случая относятся к последнему прогнозу пары."""
     prediction = db.scalar(select(Prediction).filter_by(student_id=sample[5]))
     prediction.predicted_grade = 2.8
@@ -167,7 +167,10 @@ def test_linked_case(client, db, sample):
         WHERE prediction_id = :prediction RETURNING risk_case_id
     """), {"prediction": prediction.prediction_id, "staff": staff})
     db.flush()
-    rows = client.get(RISK).json()["items"]
+    sign_in(anonymous, accounts, "volkov")
+    assert all(not row.get("risk_case_id") for row in anonymous.get(RISK).json()["items"])
+    sign_in(anonymous, accounts, "smirnov")
+    rows = anonymous.get(RISK).json()["items"]
     assert [row["student_id"] for row in rows if row.get("risk_case_id") == case] == [sample[5]]
     assert next(row for row in rows if row["student_id"] == sample[5])["predicted_grade"] == 2.8
 
@@ -183,4 +186,4 @@ def test_roles(anonymous, accounts, sample):
         assert anonymous.post(API + "/predictions/recalculate", json={}).status_code == 403
     sign_in(anonymous, accounts, "orlov")
     assert anonymous.get(API + "/sync-jobs").status_code == 200
-    assert anonymous.get(RISK).json()["total_elements"] == 4
+    assert anonymous.get(RISK).status_code == 403
