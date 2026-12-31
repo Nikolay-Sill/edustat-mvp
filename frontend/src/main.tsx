@@ -14,8 +14,6 @@ import {
   FolderOpenOutlined,
   ControlOutlined,
   HistoryOutlined,
-  SyncOutlined,
-  CalculatorOutlined,
 } from '@ant-design/icons'
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query'
 import { api, useNotices, useProfile } from './api'
@@ -124,25 +122,11 @@ function Shell({ logout }: { logout: () => void }) {
       element: <Admin section="overview" permissions={permissions} />,
     },
     {
-      to: '/admin/sync',
-      label: 'Синхронизация',
-      icon: <SyncOutlined />,
-      permission: 'sync.create',
-      element: <Admin section="sync" permissions={permissions} />,
-    },
-    {
       to: '/admin/history',
-      label: 'Журнал',
+      label: 'Журнал синхронизаций',
       icon: <HistoryOutlined />,
       permission: 'sync.read',
       element: <Admin section="history" permissions={permissions} />,
-    },
-    {
-      to: '/admin/recalculate',
-      label: 'Пересчёт',
-      icon: <CalculatorOutlined />,
-      permission: 'predictions.recalculate',
-      element: <Admin section="recalculate" permissions={permissions} />,
     },
     {
       to: '/notifications',

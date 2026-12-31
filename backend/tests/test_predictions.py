@@ -287,6 +287,9 @@ def test_without_active_model_sync_succeeds_and_error_is_logged(admin_client, db
     caplog.set_level(logging.ERROR, logger=ANALYTICS_LOGGER)
     sync(admin_client, db)
     assert predictions(db) == []
+    alert, = admin_client.get(f"{API}/notifications").json()["items"]
+    assert alert["type"] == "PREDICTION_FAILED" and alert["link"] == "/admin"
+    assert prediction.NO_MODEL in alert["body"] and "синхронизации №" in alert["body"]
     assert any("Ошибка расчёта" in r.getMessage() for r in caplog.records if r.name == ANALYTICS_LOGGER)
 
 
@@ -307,6 +310,64 @@ def test_recalculate_returns_202_with_task_id_and_respects_scope(admin_client, d
     response = admin_client.post(f"{API}/predictions/recalculate", json={"group_id": other_group})
     assert response.status_code == 202
     assert len(predictions(db)) == 4
+
+
+def test_prediction_notices(admin_client, dean_client, db, active_model, monkeypatch):
+    """FR-07, FR-24: результат инициатору, частичные и полные ошибки активным администраторам."""
+    from app.academic.models import Staff
+    from app.auth.access import AppUser
+    from app.notifications.models import Notice
+
+    def administrator(login, active):
+        staff = Staff(full_name="Тест", email=f"{login}@example.org", department="ИТ",
+                      role="ADMIN", keycloak_user_id=uuid.uuid4())
+        db.add(staff)
+        db.flush()
+        db.add(AppUser(staff_id=staff.staff_id, login=login, password_hash="!", is_active=active))
+        db.flush()
+        return staff.staff_id
+
+    second = administrator("admin2", True)
+    disabled = administrator("admin3", False)
+    sync(admin_client, db)
+    url = f"{API}/notifications"
+    assert not admin_client.get(url).json()["items"]
+
+    def run():
+        response = admin_client.post(f"{API}/predictions/recalculate", json={})
+        assert response.status_code == 202
+        notices = admin_client.get(url).json()
+        assert_matches(notices, response_schema("/notifications", "200"))
+        notice = notices["items"][0]
+        assert response.json()["task_id"] in notice["body"] and notice["link"] == "/admin"
+        return notice
+
+    success = run()
+    assert success["type"] == "PREDICTION_COMPLETED" and "Сохранено прогнозов — 2" in success["body"]
+    assert not db.scalars(select(Notice).filter_by(staff_id=second)).all()
+
+    original = prediction.score
+
+    def partial(active, features):
+        scores, shap = original(active, features)
+        scores[0] = math.nan
+        return scores, shap
+
+    monkeypatch.setattr(prediction, "score", partial)
+    warning = run()
+    assert warning["type"] == "PREDICTION_FAILED"
+    assert "Сохранено прогнозов — 1. Ошибок — 1" in warning["body"]
+
+    def broken(*args):
+        raise RuntimeError("Внутренние данные")
+
+    monkeypatch.setattr(prediction, "recalculate", broken)
+    failed = run()
+    assert failed["type"] == "PREDICTION_FAILED" and "Внутренние данные" not in failed["body"]
+    assert len(admin_client.get(url).json()["items"]) == 3
+    assert list(db.scalars(select(Notice.type).filter_by(staff_id=second))) == ["PREDICTION_FAILED"] * 2
+    assert not db.scalars(select(Notice).filter_by(staff_id=disabled)).all()
+    assert not dean_client.get(url).json()["items"]
 
 
 def test_recalculate_rejects_invalid_body(admin_client, lms):

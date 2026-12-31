@@ -598,8 +598,14 @@ a + .title {
 .tasks {
   align-items: stretch;
 }
-.taskSingle {
-  max-width: 680px;
+.noticeText {
+  flex: 1 1 380px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notice .tile.failed {
+  background: #ffedf1;
+  color: #ac2840;
 }
 .adminTask {
   display: flex;

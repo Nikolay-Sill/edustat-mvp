@@ -16,7 +16,8 @@ router = APIRouter(tags=["Notifications"])
 class Notification(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     notification_id: int
-    type: Literal["RISK_DETECTED", "RISK_CASE_OVERDUE", "RISK_ESCALATED", "REPORT_READY", "SYNC_FAILED"]
+    type: Literal["RISK_DETECTED", "RISK_CASE_OVERDUE", "RISK_ESCALATED", "REPORT_READY", "SYNC_FAILED",
+                  "PREDICTION_FAILED", "PREDICTION_COMPLETED"]
     title: str
     body: str | None
     link: str | None

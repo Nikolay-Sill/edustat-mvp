@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import { api, dateText, type Filters, type Page, useData, useGroups, useSubjects } from './api'
 import { Blank, Feedback, GroupFilters } from './common'
 
-type Section = 'overview' | 'sync' | 'history' | 'recalculate'
+type Section = 'overview' | 'history'
 type Job = {
   sync_job_id: number
   lms_source: string
@@ -19,9 +19,7 @@ type Job = {
 const labels = { RUNNING: 'Выполняется', SUCCESS: 'Завершена', FAILED: 'Ошибка' }
 const titles = {
   overview: 'Администрирование',
-  sync: 'Синхронизация с LMS',
   history: 'Журнал синхронизаций',
-  recalculate: 'Пересчёт прогнозов',
 }
 
 function Indicator({ status }: { status: Job['status'] }) {
@@ -69,7 +67,7 @@ function Synchronize({ latest }: { latest?: Job }) {
         <Alert
           showIcon
           type="info"
-          title={'Принята заявка №' + sync.data.sync_job_id + ' · Статус доступен в журнале'}
+          title={'Принята заявка №' + sync.data.sync_job_id + ' · Статус доступен в журнале синхронизаций'}
         />
       )}
       <Feedback error={sync.error} />
@@ -129,7 +127,7 @@ function Recalculate() {
           description={
             <>
               <code>{recalc.data.task_id}</code>
-              <p>По этому идентификатору можно проверить результат в журнале сервера.</p>
+              <p>Результат появится в разделе «Уведомления» с этим номером задачи.</p>
             </>
           }
         />
@@ -171,7 +169,7 @@ function History({ compact }: { compact: boolean }) {
             <h2>
               <HistoryOutlined /> Последние синхронизации
             </h2>
-            <Link to="/admin/history">Весь журнал →</Link>
+            <Link to="/admin/history">Весь журнал синхронизаций →</Link>
           </>
         ) : (
           <>
@@ -233,9 +231,9 @@ function History({ compact }: { compact: boolean }) {
 
 export default function Admin({ section, permissions }: { section: Section; permissions: string[] }) {
   const overview = section === 'overview'
-  const sync = (overview || section === 'sync') && permissions.includes('sync.create')
-  const recalc = (overview || section === 'recalculate') && permissions.includes('predictions.recalculate')
-  const history = (overview || section === 'history') && permissions.includes('sync.read')
+  const sync = overview && permissions.includes('sync.create')
+  const recalc = overview && permissions.includes('predictions.recalculate')
+  const history = permissions.includes('sync.read')
   const latest = useData<Page<Job>>(
     '/sync-jobs',
     { page: 1, size: 1 },
@@ -250,16 +248,14 @@ export default function Admin({ section, permissions }: { section: Section; perm
           <p>
             {overview
               ? 'Загрузка учебных данных и управление прогнозами'
-              : section === 'history'
-                ? 'Журнал обновляется каждые пять секунд.'
-                : 'Фоновые операции EduStat'}
+              : 'Журнал обновляется каждые пять секунд.'}
           </p>
         </div>
         {!overview && <Link to="/admin">← Управление</Link>}
       </div>
       <Feedback error={latest.error} />
       {(sync || recalc) && (
-        <div className={overview ? 'two tasks' : 'taskSingle'}>
+        <div className="two tasks">
           {sync && <Synchronize latest={latest.data?.items[0]} />}
           {recalc && <Recalculate />}
         </div>

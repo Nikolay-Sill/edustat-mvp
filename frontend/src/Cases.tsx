@@ -199,6 +199,13 @@ export function CaseCard() {
   )
 }
 
+function NoticeLink({ link }: { link?: string }) {
+  if (link === '/admin') return <Link to={link}>Перейти к управлению</Link>
+  if (link === '/admin/history') return <Link to={link}>Открыть журнал синхронизаций</Link>
+  if (!link || !/^\/(risk-cases|reports)\/[0-9a-f-]+$/i.test(link)) return null
+  return <Link to={link}>{link.startsWith('/reports/') ? 'Открыть отчёт' : 'Открыть случай'}</Link>
+}
+
 export function Notices() {
   const [unread, setUnread] = useState(false)
   const notices = useNotices(unread),
@@ -224,17 +231,17 @@ export function Notices() {
       )}
       {notices.data?.items.map((n) => (
         <section key={n.notification_id} className={'panel notice ' + (n.is_read ? '' : 'unread')}>
-          <span className="tile">{n.type === 'REPORT_READY' ? <FileExcelOutlined /> : <BellOutlined />}</span>
-          <div>
+          <span className={n.type.endsWith('_FAILED') ? 'tile failed' : 'tile'}>
+            {n.type === 'REPORT_READY' ? <FileExcelOutlined /> : <BellOutlined />}
+          </span>
+          <div className="noticeText">
             <h3>{n.title}</h3>
             <small>
               {n.body} · {dateText(n.created_at)}
             </small>
           </div>
           <div className="row">
-            {n.link && /^\/(risk-cases|reports)\/[0-9a-f-]+$/i.test(n.link) && (
-              <Link to={n.link}>{n.type === 'REPORT_READY' ? 'Открыть отчёт' : 'Открыть случай'}</Link>
-            )}
+            <NoticeLink link={n.link} />
             {!n.is_read && (
               <Button
                 icon={<CheckOutlined />}

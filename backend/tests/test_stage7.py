@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from sqlalchemy import delete, select, text
 
 from app.academic.models import StaffSubject, Student, StudyGroup, Subject
-from app.analytics.models import Prediction
+from app.analytics.models import Prediction, PredictionFactor
 from app.core.config import get_settings
 from app.integration.models import Activity, Assessment, ExamResult, SyncJob
 from app.main import app
@@ -88,7 +88,11 @@ def test_dean_archive(teacher_client, dean_client, objects):
         assert risk.get("risk_case_id") == (case.risk_case_id if visible else None)
         location = dean_client.post(REPORTS, json=ORDER).headers["location"]
         book = load_workbook(BytesIO(dean_client.get(location + "/file").content))
-        assert book["Студенты"]["H2"].value == ("RESOLVED" if visible else None)
+        assert book["Студенты"]["K2"].value == ("Решён" if visible else None)
+        assert book["Студенты"]["J2"].value == (case.risk_case_id if visible else None)
+        assert book["Случаи риска"].max_row == (2 if visible else 1)
+        if visible:
+            assert book["Случаи риска"]["I2"].value == "Пересдача"
 
     check_archive(False)
     teacher_client.patch(url, json={"status": "ESCALATED", "comment": "Помощь"})
@@ -173,13 +177,15 @@ def test_performance_workbook(teacher_client, db, objects):
     location = teacher_client.post(REPORTS, json=order).headers["location"]
     book = load_workbook(BytesIO(teacher_client.get(location + "/file").content))
     assert book.sheetnames == ["Сводка", "Успеваемость студентов", "Динамика", "Результаты контроля"]
-    assert list(book["Сводка"].values)[-1][1:] == (7, 80, 7.1, 2, 0, 0, 1, 6)
+    assert list(book["Сводка"].values)[-1][1:] == (7, 80, 7.1, 2, 1, 14, 1, 13)
+    for page in book:
+        assert not any("риск" in str(cell.value).lower() for row in page for cell in row)
     name = db.get(Student, case.student_id).full_name
     subject = db.get(Subject, case.subject_id).subject_name
     rows = list(book["Успеваемость студентов"].values)[1:]
     assert len(rows) == 7
-    assert [r[2:] for r in rows if r[1] == name] == [(subject, 80, 50, 1, 14, "HIGH")]
-    assert all(r[3:] == (None, 0, 2, 0, "Нет прогноза") for r in rows if r[1] != name)
+    assert [r[2:] for r in rows if r[1] == name] == [(subject, 80, 1, 2, 1, 50, 1, 14)]
+    assert all(r[3:] == (None, 0, 2, 0, 0, 2, 0) for r in rows if r[1] != name)
     assert len(book["Динамика"]._charts) == 2
     assert list(book["Динамика"].values)[-1][-2:] == (80, 2)
     assert [r[1:] for r in list(book["Результаты контроля"].values)[1:]] == [
@@ -244,8 +250,9 @@ def test_faculty_report(dean_client, seeded, db):
     assert [(n["type"], n["link"]) for n in notices] == [("REPORT_READY", location.removeprefix(API))]
     book = load_workbook(BytesIO(dean_client.get(location + "/file").content), read_only=True)
     assert book["Студенты"].max_row == 5001
-    assert dict(book["Сводка"].values)["HIGH"] == 5000
-    assert "actions_3" in book["Студенты"]["F2"].value
+    assert dict(book["Сводка"].values)["Высокий"] == 5000
+    assert [book["Студенты"][f"{col}2"].value for col in "FGH"] == [
+        "actions_1: 1", "actions_2: 2", "actions_3: 3"]
 
 
 def test_retention(teacher_client, dean_client, db, objects, monkeypatch):
@@ -285,6 +292,74 @@ def test_filters_and_access(teacher_client, dean_client, db, objects):
     assert teacher_client.get(url + "/file").status_code == 403
 
 
+def risk_book(client, **filters):
+    location = client.post(REPORTS, json=dict(ORDER, filters=filters)).headers["location"]
+    return load_workbook(BytesIO(client.get(location + "/file").content))
+
+
+def test_risk_workbook(teacher_client, dean_client, db, objects):
+    """FR-21, FR-24: пять листов, уникальные студенты, доли, диаграммы и факторы высокого риска."""
+    group, case = objects
+    prediction = db.get(Prediction, case.prediction_id)
+    other = db.scalar(select(Subject.subject_id).where(Subject.subject_id != case.subject_id))
+    peer = db.scalar(select(Student.student_id).where(Student.group_id == group,
+                                                     Student.student_id != case.student_id))
+    for student, subject, level, p in [(case.student_id, other, "LOW", 0.1),
+                                        (peer, case.subject_id, "MEDIUM", 0.35)]:
+        db.add(Prediction(student_id=student, subject_id=subject, risk_level=level,
+                          model_version_id=prediction.model_version_id, risk_probability=p))
+    db.add(PredictionFactor(prediction_id=case.prediction_id, rank=1, factor="missed_assignments",
+                            value=3, unit="count"))
+    db.flush()
+    book = risk_book(dean_client)
+    assert book.sheetnames == ["Сводка", "По группам", "По дисциплинам", "Студенты", "Случаи риска"]
+    summary = dict(book["Сводка"].values)
+    assert summary["Всего студентов"] == 30 and summary["Студентов с прогнозом"] == 2
+    assert summary["Средний"] == summary["Высокий"] == 1 and summary["Низкий"] == 0
+    assert summary["Доля высокого риска"] == 0.5 and summary["Без прогноза"] == 28
+    assert summary["Пропущено заданий"] == 1 and summary["Открытых случаев"] == 0
+    assert len(book["Сводка"]._charts) == len(book["По группам"]._charts) == 1
+    groups = list(book["По группам"].values)[1:]
+    assert groups[0][1:] == (7, 0, 1, 1, 5, 0.5)
+    assert all(r[-1] is None for r in groups[1:])
+    assert list(book["По дисциплинам"].values)[1][1:] == (2, 0, 1, 1, 0.5)
+    assert book["Студенты"].max_row == 4 and book["Случаи риска"].max_row == 1
+    assert book["Студенты"]["E2"].fill.fgColor.rgb.endswith("BD354D")
+    assert book["Студенты"]["F2"].value == "Пропущено заданий: 3"
+    own = risk_book(teacher_client, group_ids=[group])
+    assert own["Студенты"].max_row == 3 and own["По дисциплинам"].max_row == 2
+    assert dict(own["Сводка"].values)["Открытых случаев"] == 1
+    assert own["Студенты"]["J2"].value == case.risk_case_id
+    assert own["Студенты"]["K2"].value == "Новый"
+
+
+def test_case_period_in_workbook(teacher_client, dean_client, db, objects):
+    """FR-16, FR-21, FR-24: пересечение периода, новый прогноз, закрытие без эскалации, текст Excel."""
+    group, case = objects
+    original = db.get(Prediction, case.prediction_id)
+    opened = datetime(2026, 9, 1, 13, tzinfo=UTC)
+    original.created_at = case.created_at = opened
+    case.status = "RESOLVED"
+    case.closed_at = opened + timedelta(days=5)
+    case.comment = "=1+2"
+    db.add(Prediction(student_id=case.student_id, subject_id=case.subject_id,
+                      model_version_id=original.model_version_id, risk_level="LOW", risk_probability=0.1,
+                      created_at=opened + timedelta(days=3)))
+    db.flush()
+    book = risk_book(teacher_client, date_from="2026-09-04", date_to="2026-09-04")
+    assert book["Студенты"]["E2"].value == "Низкий"
+    assert book["Студенты"]["J2"].value is None
+    sheet = book["Случаи риска"]
+    assert sheet["A2"].value == case.risk_case_id and sheet["K2"].value == 5
+    assert sheet["H2"].data_type == "s" and sheet["H2"].value == case.comment
+    assert risk_book(dean_client, group_ids=[group])["Случаи риска"].max_row == 1
+    for day, expected in [("2026-08-31", 1), ("2026-09-06", 2), ("2026-09-07", 1)]:
+        book = risk_book(teacher_client, date_from=day, date_to=day)
+        assert book["Случаи риска"].max_row == expected
+        assert not book["Сводка"]._charts
+        assert dict(book["Сводка"].values)["Доля высокого риска"] is None
+
+
 def test_report_rows(teacher_client, dean_client, db, objects):
     """FR-21, FR-24: другие пары исключены, берётся последний прогноз внутри периода."""
     group, case = objects
@@ -299,16 +374,15 @@ def test_report_rows(teacher_client, dean_client, db, objects):
     db.flush()
 
     def rows(client, **filters):
-        url = client.post(REPORTS, json=dict(ORDER, filters=filters)).headers["location"]
-        book = load_workbook(BytesIO(client.get(url + "/file").content), read_only=True)
+        book = risk_book(client, **filters)
         return list(book["Студенты"].values)[1:]
 
-    assert [r[4] for r in rows(teacher_client)] == ["LOW"]
+    assert [r[4] for r in rows(teacher_client)] == ["Низкий"]
     assert len(rows(dean_client)) == 3
     assert len(rows(dean_client, group_ids=[group])) == 2
     day = original.created_at.astimezone(UTC).date().isoformat()
     result = rows(teacher_client, subject_ids=[case.subject_id], date_from=day, date_to=day)
-    assert [r[4] for r in result] == ["HIGH"]
+    assert [r[4] for r in result] == ["Высокий"]
 
 
 def test_failure(teacher_client, db, monkeypatch):

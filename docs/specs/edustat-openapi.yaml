@@ -382,6 +382,10 @@ paths:
     post:
       tags: [Analytics]
       summary: Принудительный пересчёт прогнозов (ADMIN)
+      description: |
+        Результат ручного пересчёта содержит task_id в тексте уведомления.
+        PREDICTION_COMPLETED получает только инициатор успешного ручного запуска.
+        При полном или частичном сбое активные администраторы получают PREDICTION_FAILED.
       operationId: recalculatePredictions
       x-roles: [ADMIN]
       requestBody:
@@ -601,6 +605,9 @@ paths:
     post:
       tags: [Integration]
       summary: Запустить внеплановую синхронизацию (ADMIN)
+      description: |
+        При сбое или обнаружении зависшего задания активные администраторы получают SYNC_FAILED.
+        Ошибка последующего расчёта вызывает PREDICTION_FAILED и сохраняет успешный статус загрузки.
       operationId: startSyncJob
       x-roles: [ADMIN]
       requestBody:
@@ -960,18 +967,24 @@ components:
     ReportRequest:
       type: object
       description: |
-        RISK_SUMMARY — сводка рисков и последние прогнозы по парам за период.
+        RISK_SUMMARY — пять листов XLSX. Сводка, группы, дисциплины, последние прогнозы
+        по парам студент — дисциплина за период и доступные случаи, открытые хотя бы
+        один день в этом периоде. Статус случая на момент формирования. В группе и общем
+        итоге учитывается максимальный риск студента, доля высокого риска считается
+        среди студентов с прогнозом. Случаи преподавателя ограничены его закреплениями,
+        деканату видны только ESCALATED и RESOLVED с решением деканата.
         GROUP_PERFORMANCE — сводка, успеваемость студентов, недельная динамика с графиками
         и результаты контроля. Без периода — восемь недель до даты симуляции включительно.
         Дата начала после даты симуляции для GROUP_PERFORMANCE даёт 400.
-        Активность за семь дней до конца среза, риск по последнему доступному прогнозу.
+        Баллы, число работ с оценкой, план и сдача заданий, пропуски и активность
+        за семь дней до конца среза. Прогнозы и случаи только в RISK_SUMMARY.
       required: [report_type, format]
       properties:
         report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE] }
         format: { type: string, enum: [XLSX] }
         filters:
           type: object
-          description: Даты включительно по UTC. Для сводки — даты прогнозов, для успеваемости — оценки и действия до даты симуляции. Без ограничений по группам и дисциплинам берутся все доступные пары.
+          description: Даты включительно по UTC. Для сводки — даты прогнозов и пересечение с периодом работы над случаем. Для успеваемости — даты оценок, сроков сдачи и действий до даты симуляции. Без ограничений по группам и дисциплинам берутся все доступные пары.
           additionalProperties: false
           properties:
             group_ids:
@@ -1011,9 +1024,9 @@ components:
       required: [notification_id, type, title, created_at, is_read]
       properties:
         notification_id: { type: integer, format: int64 }
-        type: { type: string, enum: [RISK_DETECTED, RISK_CASE_OVERDUE, RISK_ESCALATED, REPORT_READY, SYNC_FAILED] }
+        type: { type: string, enum: [RISK_DETECTED, RISK_CASE_OVERDUE, RISK_ESCALATED, REPORT_READY, SYNC_FAILED, PREDICTION_FAILED, PREDICTION_COMPLETED] }
         title: { type: string }
         body: { type: string }
-        link: { type: string, description: Ссылка на объект в интерфейсе }
+        link: { type: string, description: Ссылка в интерфейсе. Для SYNC_FAILED — /admin/history. Для итогов расчёта — /admin. }
         created_at: { type: string, format: date-time }
         is_read: { type: boolean }

@@ -42,7 +42,9 @@ def prepare():
         db.get(Subject, subject).lms_course_id = "DDD-2014J"
         model = ModelVersion(algorithm="demo", version="1", roc_auc=0.85)
         job = SyncJob(lms_source="demo", status="SUCCESS")
-        db.add_all([model, job])
+        stale = SyncJob(lms_source="oulad", status="RUNNING",
+                        started_at=datetime.now(UTC) - timedelta(hours=2))
+        db.add_all([model, job, stale])
         db.flush()
         for i, score in enumerate([86, 62, 37, 28, 17, 12, 8]):
             email = f"student{17 + i:03d}@edu.example.ru"

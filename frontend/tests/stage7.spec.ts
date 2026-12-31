@@ -97,7 +97,25 @@ test('FR-16, FR-24 · решение деканата и чтение архив
   await expect(page.getByRole('button', { name: 'Сохранить изменения' })).toHaveCount(0)
 })
 
-test('FR-02, FR-07, FR-24 · управление синхронизацией и пересчётом', async ({ page }, info) => {
+test('FR-07 · ошибка пересчёта до загрузки плана контроля', async ({ page }) => {
+  await login(page, 'orlov', process.env.UI_ADMIN)
+  await page.getByRole('button', { name: 'Запустить пересчёт' }).click()
+  const accepted = page.waitForResponse(
+    (r) => r.url().endsWith('/predictions/recalculate') && r.status() === 202,
+  )
+  await page.getByRole('dialog').getByRole('button', { name: 'Запустить' }).click()
+  const task = (await (await accepted).json()).task_id
+  await page.getByRole('link', { name: /^Уведомления/ }).click()
+  const failed = page.locator('.notice').filter({ hasText: task })
+  await expect(failed).toContainText('Ошибка расчёта прогнозов', { timeout: 20000 })
+  await expect(failed).toContainText('Сохранено прогнозов — 0')
+  await failed.getByRole('button', { name: 'Прочитано' }).click()
+  await expect(failed.getByRole('button')).toHaveCount(0)
+  await failed.getByRole('link', { name: 'Перейти к управлению' }).click()
+  await expect(page.getByRole('heading', { name: 'Администрирование' })).toBeVisible()
+})
+
+test('FR-02, FR-04, FR-07, FR-24 · управление синхронизацией и пересчётом', async ({ page }, info) => {
   const academic: string[] = []
   page.on('request', (req) => {
     if (/api\/v1\/(students|reports|risk-|groups\/)/.test(req.url())) academic.push(req.url())
@@ -105,13 +123,18 @@ test('FR-02, FR-07, FR-24 · управление синхронизацией �
   await login(page, 'orlov', process.env.UI_ADMIN)
   await expect(page.getByPlaceholder(/Поиск студента/)).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Группа риска' })).toHaveCount(0)
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveText([
+    'Управление',
+    'Журнал синхронизаций',
+    'Уведомления',
+  ])
   await page.goto('/risk-groups')
   await expect(page.getByRole('heading', { name: 'Администрирование' })).toBeVisible()
   await page.getByRole('button', { name: 'Запустить синхронизацию' }).click()
   const sync = page.waitForResponse((r) => r.url().endsWith('/sync-jobs') && r.status() === 202)
   await page.getByRole('dialog').getByRole('button', { name: 'Запустить' }).click()
   const id = (await (await sync).json()).sync_job_id
-  await page.getByRole('link', { name: 'Журнал', exact: true }).click()
+  await page.getByRole('link', { name: 'Журнал синхронизаций', exact: true }).click()
   await expect(page.locator('tr[data-row-key="' + id + '"]')).toContainText('Завершена')
   await page.getByRole('link', { name: 'Управление', exact: true }).click()
   await expect(page.locator('tbody .status').first()).toHaveText('Завершена')
@@ -130,6 +153,19 @@ test('FR-02, FR-07, FR-24 · управление синхронизацией �
     group_id: expect.any(Number),
     subject_id: expect.any(Number),
   })
-  await expect(page.getByText((await response.json()).task_id)).toBeVisible()
+  const task = (await response.json()).task_id
+  await expect(page.getByText(task)).toBeVisible()
+  await page.getByRole('link', { name: /^Уведомления/ }).click()
+  const notice = page.locator('.notice').filter({ hasText: task })
+  await expect(notice).toContainText('Пересчёт прогнозов завершён', { timeout: 20000 })
+  await expect(notice).toContainText('Сохранено прогнозов — 7')
+  await expect(notice).toContainText('ИКБО-01-25')
+  await notice.getByRole('link', { name: 'Перейти к управлению' }).click()
+  await expect(page.getByRole('heading', { name: 'Администрирование' })).toBeVisible()
+  await page.getByRole('link', { name: /^Уведомления/ }).click()
+  await page.screenshot({ path: info.outputPath('admin-notices.png'), fullPage: true })
+  await page.getByRole('link', { name: 'Открыть журнал синхронизаций' }).click()
+  await expect(page.getByRole('heading', { name: 'Журнал синхронизаций' })).toBeVisible()
+  await expect(page.getByText(/Синхронизация прервана/)).toBeVisible()
   expect(academic).toEqual([])
 })
