@@ -61,6 +61,21 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentStaff
+      summary: Сотрудник и доступные разделы
+      description: Права для навигации. Роль и доступ к каждому объекту повторно проверяются сервером.
+      x-roles: [TEACHER, DEAN_OFFICE, ADMIN]
+      responses:
+        '200':
+          description: Профиль текущего сотрудника
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /groups:
     get:
       tags: [Academic]
@@ -367,6 +382,10 @@ paths:
     post:
       tags: [Analytics]
       summary: Принудительный пересчёт прогнозов (ADMIN)
+      description: |
+        Результат ручного пересчёта содержит task_id в тексте уведомления.
+        PREDICTION_COMPLETED получает только инициатор успешного ручного запуска.
+        При полном или частичном сбое активные администраторы получают PREDICTION_FAILED.
       operationId: recalculatePredictions
       x-roles: [ADMIN]
       requestBody:
@@ -394,7 +413,7 @@ paths:
     get:
       tags: [RiskCases]
       summary: Случаи риска, закреплённые за пользователем
-      description: TEACHER видит свои случаи, DEAN_OFFICE — случаи в статусе ESCALATED.
+      description: TEACHER видит свои случаи по действующим закреплениям. DEAN_OFFICE видит ESCALATED и только для чтения RESOLVED с заполненным dean_decision.
       operationId: listRiskCases
       x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
@@ -416,10 +435,31 @@ paths:
                       items:
                         type: array
                         items: { $ref: '#/components/schemas/RiskCase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /risk-cases/{risk_case_id}:
+    get:
+      tags: [RiskCases]
+      operationId: getRiskCase
+      summary: Карточка случая риска с доступными переходами
+      description: TEACHER видит свои случаи по действующим закреплениям. DEAN_OFFICE видит ESCALATED и только для чтения RESOLVED с заполненным dean_decision.
+      x-roles: [TEACHER, DEAN_OFFICE]
+      parameters:
+        - name: risk_case_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Карточка случая
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskCase' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [RiskCases]
       summary: Обновить статус случая риска
@@ -496,7 +536,7 @@ paths:
     get:
       tags: [Reports]
       summary: Статус отчёта
-      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Проверяется право доступа к запрошенному отчёту.
+      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Доступ к отчёту имеет только автор при сохранении прав на данные.
       operationId: getReport
       x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
@@ -515,14 +555,14 @@ paths:
     get:
       tags: [Reports]
       summary: Скачать готовый отчёт
-      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Проверяется право доступа к запрошенному отчёту.
+      description: TEACHER ограничен своими группами, DEAN_OFFICE доступны все группы. ADMIN получает 403. Доступ к отчёту имеет только автор при сохранении прав на данные.
       operationId: downloadReport
       x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - $ref: '#/components/parameters/ReportId'
       responses:
         '302':
-          description: Перенаправление на временную ссылку (действует 15 минут)
+          description: Перенаправление на временную ссылку (до 15 минут, в пределах 7 дней с готовности)
           headers:
             Location:
               schema: { type: string, format: uri }
@@ -565,6 +605,9 @@ paths:
     post:
       tags: [Integration]
       summary: Запустить внеплановую синхронизацию (ADMIN)
+      description: |
+        При сбое или обнаружении зависшего задания активные администраторы получают SYNC_FAILED.
+        Ошибка последующего расчёта вызывает PREDICTION_FAILED и сохраняет успешный статус загрузки.
       operationId: startSyncJob
       x-roles: [ADMIN]
       requestBody:
@@ -699,6 +742,24 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    StaffProfile:
+      type: object
+      required: [staff_id, full_name, role, permissions, case_statuses]
+      properties:
+        staff_id: { type: integer }
+        full_name: { type: string }
+        role: { type: string, enum: [TEACHER, DEAN_OFFICE, ADMIN] }
+        case_statuses:
+          type: array
+          description: Статусы для фильтра списка случаев. Деканату доступны ESCALATED и RESOLVED.
+          items: { $ref: '#/components/schemas/RiskCaseStatus' }
+        permissions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum: [students.read, risk_groups.read, risk_cases.read, metrics.read, reports.create, notifications.read, sync.read, sync.create, predictions.recalculate]
+
     LoginRequest:
       type: object
       required: [login, password]
@@ -845,11 +906,23 @@ components:
           items: { $ref: '#/components/schemas/RiskFactor' }
         calculated_at: { type: string, format: date-time }
 
+    WeeklyMetric:
+      type: object
+      required: [week_start, avg_actions_per_student]
+      properties:
+        week_start: { type: string, format: date, description: Понедельник в UTC }
+        avg_score_pct: { type: number, description: Средний балл за неделю при наличии оценок }
+        avg_actions_per_student: { type: number, description: Число действий за неделю на студента группы }
+
     GroupMetrics:
       type: object
       properties:
         group_id: { type: integer }
         students_total: { type: integer }
+        weekly_metrics:
+          type: array
+          description: Восемь недель до даты среза включительно. Последняя неделя может быть неполной.
+          items: { $ref: '#/components/schemas/WeeklyMetric' }
         avg_score_pct: { type: number, description: Средний балл в процентах от максимума }
         avg_hours_in_lms_week: { type: number }
         risk_distribution:
@@ -862,16 +935,23 @@ components:
 
     RiskCase:
       type: object
-      required: [risk_case_id, prediction_id, student_id, status, created_at]
+      required: [risk_case_id, prediction_id, student_id, full_name, group_name, subject_name, status, created_at, allowed_transitions]
       properties:
         risk_case_id: { type: integer, format: int64 }
         prediction_id: { type: integer, format: int64 }
         student_id: { type: integer }
+        full_name: { type: string }
+        group_name: { type: string }
+        subject_name: { type: string }
         subject_id: { type: integer }
         staff_id: { type: integer }
         status: { $ref: '#/components/schemas/RiskCaseStatus' }
         measure: { type: string, nullable: true }
         comment: { type: string, nullable: true }
+        allowed_transitions:
+          type: array
+          description: Доступные текущему сотруднику переходы
+          items: { $ref: '#/components/schemas/RiskCaseStatus' }
         dean_decision: { type: string, nullable: true, description: Решение деканата при закрытии эскалации }
         created_at: { type: string, format: date-time }
         closed_at: { type: string, format: date-time, nullable: true }
@@ -886,12 +966,26 @@ components:
 
     ReportRequest:
       type: object
+      description: |
+        RISK_SUMMARY — пять листов XLSX. Сводка, группы, дисциплины, последние прогнозы
+        по парам студент — дисциплина за период и доступные случаи, открытые хотя бы
+        один день в этом периоде. Статус случая на момент формирования. В группе и общем
+        итоге учитывается максимальный риск студента, доля высокого риска считается
+        среди студентов с прогнозом. Случаи преподавателя ограничены его закреплениями,
+        деканату видны только ESCALATED и RESOLVED с решением деканата.
+        GROUP_PERFORMANCE — сводка, успеваемость студентов, недельная динамика с графиками
+        и результаты контроля. Без периода — восемь недель до даты симуляции включительно.
+        Дата начала после даты симуляции для GROUP_PERFORMANCE даёт 400.
+        Баллы, число работ с оценкой, план и сдача заданий, пропуски и активность
+        за семь дней до конца среза. Прогнозы и случаи только в RISK_SUMMARY.
       required: [report_type, format]
       properties:
-        report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE, FACULTY_OVERVIEW] }
-        format: { type: string, enum: [PDF, XLSX] }
+        report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE] }
+        format: { type: string, enum: [XLSX] }
         filters:
           type: object
+          description: Даты включительно по UTC. Для сводки — даты прогнозов и пересечение с периодом работы над случаем. Для успеваемости — даты оценок, сроков сдачи и действий до даты симуляции. Без ограничений по группам и дисциплинам берутся все доступные пары.
+          additionalProperties: false
           properties:
             group_ids:
               type: array
@@ -907,8 +1001,8 @@ components:
       required: [report_id, status]
       properties:
         report_id: { type: string, format: uuid }
-        report_type: { type: string }
-        format: { type: string }
+        report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE] }
+        format: { type: string, enum: [XLSX] }
         status: { type: string, enum: [QUEUED, IN_PROGRESS, READY, FAILED] }
         created_at: { type: string, format: date-time }
         ready_at: { type: string, format: date-time, nullable: true }
@@ -930,9 +1024,9 @@ components:
       required: [notification_id, type, title, created_at, is_read]
       properties:
         notification_id: { type: integer, format: int64 }
-        type: { type: string, enum: [RISK_DETECTED, RISK_CASE_OVERDUE, RISK_ESCALATED, REPORT_READY, SYNC_FAILED] }
+        type: { type: string, enum: [RISK_DETECTED, RISK_CASE_OVERDUE, RISK_ESCALATED, REPORT_READY, SYNC_FAILED, PREDICTION_FAILED, PREDICTION_COMPLETED] }
         title: { type: string }
         body: { type: string }
-        link: { type: string, description: Ссылка на объект в интерфейсе }
+        link: { type: string, description: Ссылка в интерфейсе. Для SYNC_FAILED — /admin/history. Для итогов расчёта — /admin. }
         created_at: { type: string, format: date-time }
         is_read: { type: boolean }

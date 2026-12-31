@@ -40,7 +40,8 @@ def list_groups(db: DbSession, staff: CurrentStaff, paging: Paging,
             operation_id="listStudents", summary="Список студентов с фильтрами",
             responses=PROBLEM_RESPONSES(400, 401, 403))
 def list_students(db: DbSession, staff: AcademicStaff, paging: Paging,
-                  group_id: Annotated[int | None, Query()] = None) -> Page[schemas.Student]:
+                  group_id: Annotated[int | None, Query()] = None,
+                  search: Annotated[str | None, Query(min_length=3)] = None) -> Page[schemas.Student]:
     student = models.Student
     stmt = select(student).order_by(student.full_name, student.student_id)
     if staff.role == "TEACHER":
@@ -50,6 +51,12 @@ def list_students(db: DbSession, staff: AcademicStaff, paging: Paging,
             assignments(staff).with_only_columns(models.StaffSubject.group_id)))
     if group_id is not None:
         stmt = stmt.where(student.group_id == group_id)
+    if search is not None:
+        term = search.strip()
+        if len(term) < 3:
+            raise ProblemException(400, "Введите минимум три символа")
+        stmt = stmt.where(student.full_name.icontains(term, autoescape=True)
+                          | student.email.icontains(term, autoescape=True))
     return paginate(db, stmt, paging, schemas.Student.from_model)
 
 

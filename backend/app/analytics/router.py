@@ -13,7 +13,8 @@ from app.academic.models import Student as StudentModel
 from app.academic.models import StudyGroup
 from app.analytics import prediction, schemas
 from app.analytics.risk_groups import load_factors
-from app.auth.access import AcademicStaff, check_access, require_admin
+from app.analytics.weekly import monday, weekly_metrics
+from app.auth.access import AcademicStaff, CurrentStaff, assignments, check_access, require_admin
 from app.core.db import SessionFactory, get_db, get_session_factory
 from app.core.errors import ProblemException
 from app.core.schemas import PROBLEM_RESPONSES
@@ -114,7 +115,13 @@ def get_group_metrics(group_id: int, db: DbSession, as_of: SimulationDate, staff
     distribution = dict.fromkeys(_LEVELS, 0)
     for _, level, _ in by_student:
         distribution[_LEVELS[level]] += 1
+    pairs = None
+    if staff.role == "TEACHER":
+        pairs = [(g, s) for g, s in db.execute(assignments(staff, group_id, subject_id))]
+    weeks = weekly_metrics(db, [group_id], pairs, [subject_id] if subject_id is not None else [],
+                           monday(as_of) - timedelta(weeks=7), as_of)
     return schemas.GroupMetrics(
+        weekly_metrics=weeks[group_id],
         group_id=group_id, students_total=students_total,
         avg_score_pct=float(avg_score) if avg_score is not None else None,
         risk_distribution=schemas.RiskDistribution(**distribution),
@@ -126,11 +133,10 @@ def get_group_metrics(group_id: int, db: DbSession, as_of: SimulationDate, staff
              dependencies=[Depends(require_admin)], responses=PROBLEM_RESPONSES(400, 401, 403))
 def recalculate_predictions(body: schemas.RecalculateRequest, background: BackgroundTasks,
                             session_factory: Annotated[SessionFactory, Depends(get_session_factory)],
-                            as_of: SimulationDate) -> schemas.RecalculateAccepted:
-    """Ответ 202 уходит сразу, расчёт идёт в фоне. Метода для статуса задачи в спецификации нет,
-    поэтому task_id — ключ для поиска результата в логе (docs/deviations.md, п. 20)."""
+                            as_of: SimulationDate, staff: CurrentStaff) -> schemas.RecalculateAccepted:
+    """Ответ 202 содержит task_id. Итог фоновой задачи доступен в уведомлениях и журнале сервера."""
     task_id = uuid.uuid4()
     scope = prediction.Scope(group_id=body.group_id, subject_id=body.subject_id)
     logger.info("Пересчёт %s принят: %s, дата %s", task_id, scope.describe(), as_of)
-    background.add_task(prediction.run_recalculation, session_factory, task_id, scope, as_of)
+    background.add_task(prediction.run_recalculation, session_factory, task_id, scope, as_of, staff.staff_id)
     return schemas.RecalculateAccepted(task_id=task_id)

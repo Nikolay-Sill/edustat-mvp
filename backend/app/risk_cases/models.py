@@ -23,3 +23,9 @@ class Case(Base):
     closed_at: Mapped[datetime | None]
     in_progress_at: Mapped[datetime | None]
     reminded_at: Mapped[datetime | None]
+
+
+def dean_visible():
+    """FR-16. Только деканат оставляет решение при закрытии эскалации."""
+    return ((Case.status == "ESCALATED")
+            | ((Case.status == "RESOLVED") & Case.dean_decision.is_not(None)))

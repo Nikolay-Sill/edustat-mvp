@@ -240,8 +240,8 @@ def test_rejected_records_go_to_sync_error(admin_client, db, lms):
     assert unknown.payload["student_external_id"] == "9999"
 
 
-def test_failed_sync_is_logged_without_partial_data(admin_client, db, lms):
-    """FR-02: при сбое коннектора задание FAILED с текстом ошибки, загруженное частично откатывается."""
+def test_failed_sync_is_logged_without_partial_data(admin_client, dean_client, db, lms):
+    """FR-02, FR-04: при сбое коннектора задание FAILED с текстом ошибки, загрузка откатывается."""
     class Broken:
         def fetch(self, updated_from, until):
             yield from OuladConnector(FIXTURE_DIR, PRESENTATIONS, STARTS).fetch(updated_from, until)
@@ -253,6 +253,10 @@ def test_failed_sync_is_logged_without_partial_data(admin_client, db, lms):
     failed = job(db, body["sync_job_id"])
     assert failed.status == "FAILED" and "LMS недоступна" in failed.error_message
     assert failed.records_loaded is None and failed.finished_at is not None
+    notice, = admin_client.get(f"{API}/notifications").json()["items"]
+    assert notice["type"] == "SYNC_FAILED" and notice["link"] == "/admin/history"
+    assert f"№{failed.sync_job_id}" in notice["body"] and "OULAD" in notice["body"]
+    assert not dean_client.get(f"{API}/notifications").json()["items"]
     assert count(db, Activity) == 0
 
 
@@ -269,7 +273,7 @@ def test_second_start_while_running_returns_409(admin_client, db, lms):
 
 
 def test_stale_running_job_does_not_block_new_sync(admin_client, db, lms):
-    """FR-02: «зависшее» задание (сервер перезапустили во время загрузки) помечается FAILED."""
+    """FR-02, FR-04: «зависшее» задание (сервер перезапустили во время загрузки) помечается FAILED."""
     stale = SyncJob(lms_source="oulad", status="RUNNING",
                     started_at=datetime.now(UTC) - service.STALE_AFTER - timedelta(minutes=1))
     db.add(stale)
@@ -278,6 +282,15 @@ def test_stale_running_job_does_not_block_new_sync(admin_client, db, lms):
     body = sync(admin_client)
 
     assert job(db, stale.sync_job_id).status == "FAILED"
+    alerts = admin_client.get(f"{API}/notifications").json()["items"]
+    failed, = [n for n in alerts if n["type"] == "SYNC_FAILED"]
+    assert f"№{stale.sync_job_id}" in failed["body"] and "прервана" in failed["body"]
+    # Позднее завершение старого процесса не должно отменять FAILED и дублировать уведомление.
+    service.run_job(lambda: nullcontext(db), stale.sync_job_id, lms["connector"], None,
+                    service.end_of_simulation_day(day(20)))
+    assert job(db, stale.sync_job_id).status == "FAILED"
+    alerts = admin_client.get(f"{API}/notifications").json()["items"]
+    assert sum(n["type"] == "SYNC_FAILED" for n in alerts) == 1
     assert job(db, body["sync_job_id"]).status == "SUCCESS"
 
 

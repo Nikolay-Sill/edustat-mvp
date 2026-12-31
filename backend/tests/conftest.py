@@ -9,6 +9,7 @@ db/migrations, что и рабочая: тесты проверяют наст�
 import re
 import uuid
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -18,12 +19,14 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.academic.models import Staff
+from app.academic.models import Staff, StaffSubject, Student
+from app.analytics.models import ModelVersion, Prediction
 from app.auth.access import AppUser
 from app.auth.router import issue_token
 from app.core.config import get_settings
-from app.core.db import get_db
+from app.core.db import get_db, get_session_factory
 from app.main import app
+from app.risk_cases.models import Case
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = REPO_ROOT / "db" / "migrations"
@@ -74,7 +77,11 @@ def db(engine: Engine) -> Iterator[Session]:
 
 
 @pytest.fixture
-def anonymous(db: Session) -> Iterator[TestClient]:
+def anonymous(db: Session, monkeypatch, tmp_path) -> Iterator[TestClient]:
+    monkeypatch.setattr("app.main.clean_reports", lambda *args: None)
+    monkeypatch.setattr("app.main.check_reminders", lambda: None)
+    monkeypatch.setattr(get_settings(), "report_dir", tmp_path)
+    app.dependency_overrides[get_session_factory] = lambda: lambda: nullcontext(db)
     app.dependency_overrides[get_db] = lambda: db
     with TestClient(app) as test_client:
         yield test_client
@@ -117,3 +124,24 @@ def seeded(db: Session) -> dict[str, int]:
     from scripts.seed import seed
 
     return seed(db)
+
+
+@pytest.fixture
+def objects(db, seeded):
+    teacher, group, subject, student = db.execute(
+        select(Staff.staff_id, StaffSubject.group_id, StaffSubject.subject_id, Student.student_id)
+        .join(StaffSubject, StaffSubject.staff_id == Staff.staff_id)
+        .join(Student, Student.group_id == StaffSubject.group_id)
+        .where(Staff.email == "smirnov@edu.example.ru").limit(1)).one()
+    model = ModelVersion(algorithm="demo", version="1", roc_auc=0.85)
+    db.add(model)
+    db.flush()
+    prediction = Prediction(student_id=student, subject_id=subject, model_version_id=model.model_version_id,
+                            risk_level="HIGH", risk_probability=0.9)
+    db.add(prediction)
+    db.flush()
+    case = Case(prediction_id=prediction.prediction_id, staff_id=teacher, student_id=student,
+                subject_id=subject, status="NEW")
+    db.add(case)
+    db.flush()
+    return group, case

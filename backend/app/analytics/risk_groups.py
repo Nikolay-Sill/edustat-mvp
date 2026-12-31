@@ -13,7 +13,7 @@ from app.analytics.schemas import RiskFactor, RiskGroupItem, RiskLevel
 from app.auth.access import AcademicStaff, DbSession, assignments, check_access
 from app.core.pagination import Page, PageParams, page_params
 from app.core.schemas import PROBLEM_RESPONSES
-from app.risk_cases.models import Case
+from app.risk_cases.models import Case, dean_visible
 
 router = APIRouter(tags=["Analytics"])
 
@@ -55,7 +55,7 @@ def list_risk_group(db: DbSession, staff: AcademicStaff, paging: Annotated[PageP
     ranked = stmt.subquery()
     latest = ranked.c
     # Закрепления уже проверены при отборе прогнозов. Ссылку показываем только для доступных случаев.
-    case_scope = Case.staff_id == staff.staff_id if staff.role == "TEACHER" else Case.status == "ESCALATED"
+    case_scope = Case.staff_id == staff.staff_id if staff.role == "TEACHER" else dean_visible()
     query = (select(latest.prediction_id, latest.student_id, latest.subject_id, latest.risk_probability,
                     latest.risk_level, latest.predicted_grade, latest.created_at.label("calculated_at"),
                     Student.full_name, StudyGroup.group_name, Subject.subject_name, Case.risk_case_id)

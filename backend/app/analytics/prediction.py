@@ -27,12 +27,14 @@ from catboost import CatBoostClassifier, Pool
 from sqlalchemy import insert, select, text
 from sqlalchemy.orm import Session
 
+from app.academic.models import StudyGroup, Subject
 from app.analytics.features import FEATURE_UNITS, KEY, FeatureInputs, compute_features
 from app.analytics.models import ModelVersion, Prediction, PredictionFactor
 from app.analytics.quality import Thresholds, risk_level
 from app.analytics.repository import load_feature_inputs
 from app.core.config import get_settings
 from app.core.db import SessionFactory
+from app.notifications.admin import notify_admins
 from app.risk_cases.service import apply_predictions
 
 logger = logging.getLogger("edustat.analytics")
@@ -288,13 +290,43 @@ def log_result(label: str, result: RecalcResult) -> None:
     logger.info("%s: сохранено прогнозов %s; без прогноза (ошибка расчёта) — %s", label, result.saved, failed)
 
 
-def run_recalculation(session_factory: SessionFactory, task_id: uuid.UUID, scope: Scope, as_of: date) -> None:
-    """Фоновая задача POST /predictions/recalculate. Ошибки не уходят клиенту — только в лог по task_id."""
+def report_result(session: Session, label: str, result: RecalcResult | None,
+                  initiator: int | None = None) -> None:
+    """FR-07. Одна сводка на запуск, включая частичный сбой. Авторасчёт сообщает только об ошибках."""
+    if result is None:
+        detail = "Сбой расчёта. Подробности в журнале сервера."
+    else:
+        log_result(label, result)
+        detail = f"Сохранено прогнозов — {result.saved}. Ошибок — {sum(result.failed.values())}."
+        if result.failed:
+            detail += " Причины — " + ", ".join(f"{reason} ({n})" for reason, n in result.failed.items())
+        elif not result.saved:
+            detail += " Для выбранных фильтров нет студентов с назначенными дисциплинами."
+    if result is None or result.failed:
+        notify_admins(session, "PREDICTION_FAILED", "Ошибка расчёта прогнозов",
+                      f"{label}. {detail}", "/admin")
+    elif initiator is not None:
+        notify_admins(session, "PREDICTION_COMPLETED", "Пересчёт прогнозов завершён",
+                      f"{label}. {detail}", "/admin", initiator)
+    session.commit()
+
+
+def run_recalculation(session_factory: SessionFactory, task_id: uuid.UUID, scope: Scope, as_of: date,
+                      initiator: int) -> None:
+    """Фоновая задача POST /predictions/recalculate."""
     with session_factory() as session:
+        label = f"Пересчёт {task_id}"
         try:
+            group = session.get(StudyGroup, scope.group_id) if scope.group_id is not None else None
+            subject = session.get(Subject, scope.subject_id) if scope.subject_id is not None else None
+            group_name = group.group_name if group else (
+                f"Группа №{scope.group_id}" if scope.group_id is not None else "Все группы")
+            subject_name = subject.subject_name if subject else (
+                f"Дисциплина №{scope.subject_id}" if scope.subject_id is not None else "Все дисциплины")
+            label += f" · {group_name} · {subject_name}"
             result = recalculate(session, as_of, scope)
         except Exception:
             session.rollback()
             logger.exception("Пересчёт %s (%s) завершился ошибкой", task_id, scope.describe())
-            return
-    log_result(f"Пересчёт {task_id} ({scope.describe()})", result)
+            result = None
+        report_result(session, label, result, initiator)

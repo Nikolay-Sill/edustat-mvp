@@ -123,7 +123,11 @@ def test_escalation(anonymous, db, predict, accounts):
     result = anonymous.patch(url, json={"status": "RESOLVED", "comment": "Пересдача"}).json()
     assert result["closed_at"] and result["status"] == "RESOLVED"
     assert result["comment"] == "Нет работ" and result["dean_decision"] == "Пересдача"
-    assert not anonymous.get(CASES).json()["items"]
+    assert anonymous.get(CASES + "?status=RESOLVED").json()["items"] == [result]
+    assert not anonymous.get(CASES + "?status=ESCALATED").json()["items"]
+    assert anonymous.get(url).json() == result
+    assert result["allowed_transitions"] == []
+    assert anonymous.patch(url, json={"status": "RESOLVED", "comment": "Правка"}).status_code == 403
     sign_in(anonymous, accounts)
     assert anonymous.get(CASES).json()["items"][0] == result
 

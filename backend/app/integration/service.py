@@ -26,6 +26,7 @@ from app.core.errors import ProblemException
 from app.integration.connectors.base import LmsConnector
 from app.integration.mapping import MAX_SCORE, clean
 from app.integration.models import FAILED, RUNNING, SUCCESS, SyncJob
+from app.notifications.admin import sync_failed
 
 logger = logging.getLogger("edustat.integration")
 
@@ -44,10 +45,11 @@ def start_job(session: Session, lms_source: str, now: datetime | None = None) ->
     now = now or datetime.now(UTC)
     stale = session.scalars(select(SyncJob).where(
         SyncJob.lms_source == lms_source, SyncJob.status == RUNNING,
-        SyncJob.started_at < now - STALE_AFTER)).all()
+        SyncJob.started_at < now - STALE_AFTER).with_for_update()).all()
     for job in stale:
         job.status, job.finished_at = FAILED, now
         job.error_message = "Синхронизация прервана: задание не завершилось за отведённое время"
+        sync_failed(session, job, job.error_message)
         logger.warning("sync_job %s помечено FAILED как зависшее", job.sync_job_id)
 
     conflict = _running_conflict(lms_source)
@@ -77,13 +79,26 @@ def run_job(session_factory: SessionFactory, sync_job_id: int, connector: LmsCon
             if updated_from is None:
                 updated_from = watermark(session, lms_source)
             loaded = load(session, sync_job_id, connector, updated_from, until)
-            job = session.get(SyncJob, sync_job_id)
+            job = session.get(SyncJob, sync_job_id, with_for_update=True, populate_existing=True)
+            if job.status != RUNNING:
+                # Другой запуск уже закрыл зависшее задание. Не сохраняем запоздавшую загрузку.
+                session.rollback()
+                return
             job.status, job.records_loaded = SUCCESS, loaded
         except Exception as exc:
             logger.exception("sync_job %s завершилось ошибкой", sync_job_id)
             session.rollback()
-            job = session.get(SyncJob, sync_job_id)
+            job = session.get(SyncJob, sync_job_id, with_for_update=True, populate_existing=True)
+            if job.status != RUNNING:
+                return
             job.status, job.error_message = FAILED, f"{type(exc).__name__}: {exc}"[:2000]
+            if isinstance(exc, FileNotFoundError):
+                reason = "Исходный файл недоступен."
+            elif isinstance(exc, ConnectionError):
+                reason = "Не удалось подключиться к LMS."
+            else:
+                reason = "Не удалось загрузить данные. Подробности в журнале синхронизаций."
+            sync_failed(session, job, reason)
         job.finished_at = datetime.now(UTC)
         session.commit()
         logger.info("sync_job %s: %s, загружено %s записей за %.1f с", sync_job_id, job.status,
@@ -96,7 +111,7 @@ def recalculate_after_sync(session: Session, sync_job_id: int, as_of: date) -> N
     """FR-07, сценарий 1 (раздел 5.6.1): после успешной синхронизации — прогноз по затронутым парам.
 
     Синхронизация к этому моменту уже зафиксирована как SUCCESS: ошибка прогноза не должна
-    «откатить» загруженные данные, поэтому она только пишется в лог. Пересчитать можно потом
+    «откатить» загруженные данные, поэтому о ней сообщаем отдельно. Пересчитать можно потом
     через POST /predictions/recalculate."""
     try:
         scope = prediction.affected_scope(session, sync_job_id)
@@ -104,8 +119,8 @@ def recalculate_after_sync(session: Session, sync_job_id: int, as_of: date) -> N
     except Exception:
         session.rollback()
         logger.exception("sync_job %s: прогноз после синхронизации не рассчитан", sync_job_id)
-        return
-    prediction.log_result(f"sync_job {sync_job_id}: прогноз по {scope.describe()}", result)
+        result = None
+    prediction.report_result(session, f"Расчёт после синхронизации №{sync_job_id}", result)
 
 
 def watermark(session: Session, lms_source: str) -> datetime | None:
