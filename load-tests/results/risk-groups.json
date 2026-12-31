@@ -1,0 +1,60 @@
+{
+  "name": "risk-groups",
+  "scenarios": {},
+  "metrics": {
+      "api_errors": {
+        "contains": "default",
+        "values": {
+          "rate": 0.22410127442958508,
+          "count": 37
+        },
+        "thresholds": {
+          "count==0": {
+            "ok": false
+          }
+        },
+        "type": "counter"
+      },
+      "api_ms": {
+        "values": {
+          "med": 28.509302,
+          "p(95)": 82.338902,
+          "p(99)": 145.996203,
+          "max": 268.873624
+        },
+        "thresholds": {
+          "p(95)<=1500": {
+            "ok": true
+          }
+        },
+        "type": "trend",
+        "contains": "time"
+      },
+      "api_requests": {
+        "contains": "default",
+        "values": {
+          "count": 12001,
+          "rate": 72.68755120079597
+        },
+        "thresholds": {
+          "count==12000": {
+            "ok": false
+          }
+        },
+        "type": "counter"
+      },
+      "dropped_iterations{scenario:measurement}": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 0,
+          "rate": 0
+        },
+        "thresholds": {
+          "count==0": {
+            "ok": true
+          }
+        }
+      }
+    }
+}

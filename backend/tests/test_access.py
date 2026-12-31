@@ -118,7 +118,7 @@ def test_teacher_scope(anonymous, accounts, sample):
 
 
 def test_forbidden(anonymous, accounts, sample):
-    """FR-24, US-01: незакреплённая группа и чужая дисциплина дают 403."""
+    """FR-12, FR-24, US-01: незакреплённая группа и чужая дисциплина дают 403."""
     group, other, math, python, a, _, c = sample
     sign_in(anonymous, accounts)
     for query in [f"group_id={other}", f"subject_id={python}", f"group_id={group}&subject_id={python}"]:

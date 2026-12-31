@@ -1,0 +1,60 @@
+{
+  "name": "group-metrics",
+  "scenarios": {},
+  "metrics": {
+      "api_errors": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "rate": 0,
+          "count": 0
+        },
+        "thresholds": {
+          "count==0": {
+            "ok": true
+          }
+        }
+      },
+      "api_ms": {
+        "values": {
+          "med": 17.5919495,
+          "p(95)": 26.2817136,
+          "p(99)": 67.80156601000004,
+          "max": 154.283634
+        },
+        "thresholds": {
+          "p(95)<=1500": {
+            "ok": true
+          }
+        },
+        "type": "trend",
+        "contains": "time"
+      },
+      "api_requests": {
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 12000,
+          "rate": 72.69945141738887
+        },
+        "thresholds": {
+          "count==12000": {
+            "ok": true
+          }
+        }
+      },
+      "dropped_iterations{scenario:measurement}": {
+        "thresholds": {
+          "count==0": {
+            "ok": true
+          }
+        },
+        "type": "counter",
+        "contains": "default",
+        "values": {
+          "count": 0,
+          "rate": 0
+        }
+      }
+    }
+}
