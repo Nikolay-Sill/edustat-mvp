@@ -48,6 +48,20 @@ def current_staff(db: DbSession,
 CurrentStaff = Annotated[Staff, Depends(current_staff)]
 
 
+# FR-24, таблица 3.3. Общая проверка роли предшествует поиску конкретного объекта.
+ACADEMIC_ROLES = ("TEACHER", "DEAN_OFFICE")
+STAFF_ROLES = (*ACADEMIC_ROLES, "ADMIN")
+
+
+def require_academic_access(staff: CurrentStaff) -> Staff:
+    if staff.role not in ACADEMIC_ROLES:
+        raise ProblemException(403, "Нет доступа к данным успеваемости")
+    return staff
+
+
+AcademicStaff = Annotated[Staff, Depends(require_academic_access)]
+
+
 def require_admin(staff: CurrentStaff) -> None:
     if staff.role != "ADMIN":
         raise ProblemException(403, "Требуется роль администратора")

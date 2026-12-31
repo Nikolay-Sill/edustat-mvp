@@ -33,6 +33,7 @@ from app.analytics.quality import Thresholds, risk_level
 from app.analytics.repository import load_feature_inputs
 from app.core.config import get_settings
 from app.core.db import SessionFactory
+from app.risk_cases.service import apply_predictions
 
 logger = logging.getLogger("edustat.analytics")
 
@@ -250,6 +251,8 @@ def recalculate(session: Session, as_of: date, scope: Scope = Scope(),
         factor_rows.append(top_factors(features.iloc[i][active.features], shap[i]))
 
     if rows:
+        # Сериализуем запись пакетных пересчётов, включая пары без открытого случая.
+        session.execute(text("SELECT pg_advisory_xact_lock(hashtext('edustat.predictions'))"))
         ids = session.scalars(insert(Prediction).returning(Prediction.prediction_id,
                                                            sort_by_parameter_order=True), rows).all()
         factors = [{"prediction_id": pid, "rank": rank, "factor": f, "value": v, "unit": u}
@@ -257,6 +260,7 @@ def recalculate(session: Session, as_of: date, scope: Scope = Scope(),
                    for rank, (f, v, u) in enumerate(top, start=1)]
         if factors:
             session.execute(insert(PredictionFactor), factors)
+        apply_predictions(session, ids)
     session.commit()
     result.saved = len(rows)
     return result

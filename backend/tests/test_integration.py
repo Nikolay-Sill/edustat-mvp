@@ -52,7 +52,7 @@ def day(n: int) -> date:
 
 
 @pytest.fixture
-def lms(client, db):
+def lms(admin_client, db):
     """Контингент из мини-набора + подмена коннектора, даты симуляции и фоновой сессии."""
     import_contingent(db, FIXTURE_DIR, PRESENTATIONS, date(2026, 11, 30))
     state = {"simulation_date": day(20), "connector": OuladConnector(FIXTURE_DIR, PRESENTATIONS, STARTS)}
@@ -63,9 +63,9 @@ def lms(client, db):
     return state
 
 
-def sync(client, **body) -> dict:
+def sync(admin_client, **body) -> dict:
     """POST /sync-jobs; TestClient выполняет фоновую задачу до возврата из post()."""
-    response = client.post(f"{API}/sync-jobs", json={"lms_source": "oulad", **body})
+    response = admin_client.post(f"{API}/sync-jobs", json={"lms_source": "oulad", **body})
     assert response.status_code == 202, response.text
     return response.json()
 
@@ -159,9 +159,9 @@ def test_prepare_sums_repeated_vle_keys(tmp_path):
 
 # --- POST /sync-jobs и загрузка ----------------------------------------------------------------
 
-def test_start_sync_returns_202_running_then_success(client, db, lms):
+def test_start_sync_returns_202_running_then_success(admin_client, db, lms):
     """FR-02: ручной запуск отвечает 202 с заданием RUNNING, загрузка завершается SUCCESS."""
-    body = sync(client)
+    body = sync(admin_client)
 
     assert body["status"] == "RUNNING" and body["lms_source"] == "oulad"
     assert "records_loaded" not in body and "finished_at" not in body
@@ -170,9 +170,9 @@ def test_start_sync_returns_202_running_then_success(client, db, lms):
     assert (count(db, Assessment), count(db, Activity), count(db, ExamResult)) == (1, 7, 1)
 
 
-def test_loaded_records_are_mapped_to_contingent(client, db, lms):
+def test_loaded_records_are_mapped_to_contingent(admin_client, db, lms):
     """FR-01, FR-03: записи сопоставлены со студентом и дисциплиной, даты и типы переведены."""
-    sync(client)
+    sync(admin_client)
 
     login = db.scalars(select(Activity).where(Activity.lms_record_id == "vle:DDD-2014J:1001:500:-3")).one()
     assert login.activity_type == "LOGIN" and login.action_count == 2 and login.duration_sec is None
@@ -182,9 +182,9 @@ def test_loaded_records_are_mapped_to_contingent(client, db, lms):
     assert exam.exam_date == datetime.combine(day(9), datetime.min.time(), tzinfo=UTC)
 
 
-def test_assessment_plan_is_loaded_and_linked_to_results(client, db, lms):
+def test_assessment_plan_is_loaded_and_linked_to_results(admin_client, db, lms):
     """FR-06, FR-01: план контроля загружается из LMS (V4), результат ссылается на задание плана."""
-    sync(client)
+    sync(admin_client)
 
     plan = db.scalars(select(Assessment)).one()
     assert (plan.lms_assessment_id, plan.assessment_type, plan.weight) == ("1", "CONTROL_WORK", Decimal(20))
@@ -192,12 +192,12 @@ def test_assessment_plan_is_loaded_and_linked_to_results(client, db, lms):
     assert db.scalars(select(ExamResult)).one().assessment_id == plan.assessment_id
 
 
-def test_resync_links_results_loaded_before_plan(client, db, lms):
+def test_resync_links_results_loaded_before_plan(admin_client, db, lms):
     """FR-06, FR-03: результат, загруженный раньше плана (до V4), связывается с заданием
     при повторной полной синхронизации; новых записей при этом не появляется."""
-    sync(client)
+    sync(admin_client)
     db.execute(update(ExamResult).values(assessment_id=None))  # как данные, загруженные до V4
-    again = sync(client, updated_from="2026-01-01T00:00:00Z")
+    again = sync(admin_client, updated_from="2026-01-01T00:00:00Z")
 
     assert job(db, again["sync_job_id"]).records_loaded == 0
     db.expire_all()
@@ -205,22 +205,22 @@ def test_resync_links_results_loaded_before_plan(client, db, lms):
     assert db.scalars(select(ExamResult)).one().assessment_id == plan.assessment_id
 
 
-def test_repeated_sync_does_not_create_duplicates(client, db, lms):
+def test_repeated_sync_does_not_create_duplicates(admin_client, db, lms):
     """FR-03: повторная синхронизация за тот же период не создаёт дублей (критерий этапа 2)."""
-    first = sync(client, updated_from="2026-01-01T00:00:00Z")
-    second = sync(client, updated_from="2026-01-01T00:00:00Z")
+    first = sync(admin_client, updated_from="2026-01-01T00:00:00Z")
+    second = sync(admin_client, updated_from="2026-01-01T00:00:00Z")
 
     assert job(db, first["sync_job_id"]).records_loaded == 9
     assert job(db, second["sync_job_id"]).records_loaded == 0
     assert (count(db, Assessment), count(db, Activity), count(db, ExamResult)) == (1, 7, 1)
 
 
-def test_incremental_sync_loads_only_new_days(client, db, lms):
+def test_incremental_sync_loads_only_new_days(admin_client, db, lms):
     """FR-01: сдвиг даты симуляции догружает только новые дни, без updated_from — от последней записи."""
     lms["simulation_date"] = day(10)
-    first = sync(client)
+    first = sync(admin_client)
     lms["simulation_date"] = day(20)
-    second = sync(client)
+    second = sync(admin_client)
 
     # план (задание со сроком день 10) + дни -3, 5, 5 + сдача и оценка дня 9
     assert job(db, first["sync_job_id"]).records_loaded == 6
@@ -229,9 +229,9 @@ def test_incremental_sync_loads_only_new_days(client, db, lms):
     assert latest.date() == day(19)  # день 25 ещё «в будущем»
 
 
-def test_rejected_records_go_to_sync_error(client, db, lms):
+def test_rejected_records_go_to_sync_error(admin_client, db, lms):
     """FR-03: ошибочные записи не загружаются, а попадают в журнал с причиной и исходными данными."""
-    body = sync(client)
+    body = sync(admin_client)
 
     errors = db.scalars(select(SyncError).where(SyncError.sync_job_id == body["sync_job_id"])).all()
     assert sorted(e.reason for e in errors) == [
@@ -240,7 +240,7 @@ def test_rejected_records_go_to_sync_error(client, db, lms):
     assert unknown.payload["student_external_id"] == "9999"
 
 
-def test_failed_sync_is_logged_without_partial_data(client, db, lms):
+def test_failed_sync_is_logged_without_partial_data(admin_client, db, lms):
     """FR-02: при сбое коннектора задание FAILED с текстом ошибки, загруженное частично откатывается."""
     class Broken:
         def fetch(self, updated_from, until):
@@ -248,7 +248,7 @@ def test_failed_sync_is_logged_without_partial_data(client, db, lms):
             raise ConnectionError("LMS недоступна")
 
     lms["connector"] = Broken()
-    body = sync(client)
+    body = sync(admin_client)
 
     failed = job(db, body["sync_job_id"])
     assert failed.status == "FAILED" and "LMS недоступна" in failed.error_message
@@ -256,26 +256,26 @@ def test_failed_sync_is_logged_without_partial_data(client, db, lms):
     assert count(db, Activity) == 0
 
 
-def test_second_start_while_running_returns_409(client, db, lms):
+def test_second_start_while_running_returns_409(admin_client, db, lms):
     """FR-02: пока синхронизация по источнику выполняется, новый запуск — 409 в формате RFC 7807."""
     db.add(SyncJob(lms_source="oulad", status="RUNNING"))
     db.commit()
 
-    response = client.post(f"{API}/sync-jobs", json={"lms_source": "oulad"})
+    response = admin_client.post(f"{API}/sync-jobs", json={"lms_source": "oulad"})
 
     assert response.status_code == 409
     assert response.headers["content-type"].startswith("application/problem+json")
     assert response.json()["status"] == 409 and "уже выполняется" in response.json()["detail"]
 
 
-def test_stale_running_job_does_not_block_new_sync(client, db, lms):
+def test_stale_running_job_does_not_block_new_sync(admin_client, db, lms):
     """FR-02: «зависшее» задание (сервер перезапустили во время загрузки) помечается FAILED."""
     stale = SyncJob(lms_source="oulad", status="RUNNING",
                     started_at=datetime.now(UTC) - service.STALE_AFTER - timedelta(minutes=1))
     db.add(stale)
     db.commit()
 
-    body = sync(client)
+    body = sync(admin_client)
 
     assert job(db, stale.sync_job_id).status == "FAILED"
     assert job(db, body["sync_job_id"]).status == "SUCCESS"
@@ -283,9 +283,9 @@ def test_stale_running_job_does_not_block_new_sync(client, db, lms):
 
 @pytest.mark.parametrize("payload", [
     {"lms_source": "moodle"}, {}, {"lms_source": "oulad", "updated_from": "вчера"}])
-def test_invalid_start_request_returns_400(client, lms, payload):
+def test_invalid_start_request_returns_400(admin_client, lms, payload):
     """FR-02: неизвестный источник или неверное тело запроса — 400 в формате RFC 7807."""
-    response = client.post(f"{API}/sync-jobs", json=payload)
+    response = admin_client.post(f"{API}/sync-jobs", json=payload)
 
     assert response.status_code == 400
     assert response.headers["content-type"].startswith("application/problem+json")
@@ -293,23 +293,23 @@ def test_invalid_start_request_returns_400(client, lms, payload):
 
 # --- GET /sync-jobs ----------------------------------------------------------------------------
 
-def test_sync_journal_filters_by_status_and_paginates(client, db, lms):
+def test_sync_journal_filters_by_status_and_paginates(admin_client, db, lms):
     """FR-02: журнал синхронизаций — новые сверху, фильтр по статусу, пагинация page/size."""
-    ok = sync(client)
+    ok = sync(admin_client)
     lms["connector"] = None  # следующий запуск упадёт: у None нет fetch
-    failed = sync(client)
+    failed = sync(admin_client)
 
-    everything = client.get(f"{API}/sync-jobs").json()
+    everything = admin_client.get(f"{API}/sync-jobs").json()
     assert [j["sync_job_id"] for j in everything["items"]] == [failed["sync_job_id"], ok["sync_job_id"]]
     assert everything["items"][1]["records_loaded"] == 9
 
-    only_failed = client.get(f"{API}/sync-jobs", params={"status": "FAILED"}).json()
+    only_failed = admin_client.get(f"{API}/sync-jobs", params={"status": "FAILED"}).json()
     assert [j["sync_job_id"] for j in only_failed["items"]] == [failed["sync_job_id"]]
     assert only_failed["items"][0]["error_message"]
 
-    page = client.get(f"{API}/sync-jobs", params={"page": 2, "size": 1}).json()
+    page = admin_client.get(f"{API}/sync-jobs", params={"page": 2, "size": 1}).json()
     assert (page["total_elements"], page["total_pages"], len(page["items"])) == (2, 2, 1)
-    assert client.get(f"{API}/sync-jobs", params={"status": "DONE"}).status_code == 400
+    assert admin_client.get(f"{API}/sync-jobs", params={"status": "DONE"}).status_code == 400
 
 
 # --- Контракт ----------------------------------------------------------------------------------
@@ -349,14 +349,14 @@ def test_sync_operations_match_spec():
     assert set(request["properties"]) == set(ours["components"]["schemas"]["SyncJobCreate"]["properties"])
 
 
-def test_sync_responses_match_spec(client, lms):
+def test_sync_responses_match_spec(admin_client, lms):
     """FR-02: ответы POST (202) и GET (200) соответствуют схемам SyncJob и PageMeta."""
-    started = sync(client)
+    started = sync(admin_client)
     lms["connector"] = None
-    sync(client)  # FAILED — чтобы проверить и error_message
+    sync(admin_client)  # FAILED — чтобы проверить и error_message
 
     OAS30Validator(_schema("post", "202")).validate(started)
-    journal = client.get(f"{API}/sync-jobs").json()
+    journal = admin_client.get(f"{API}/sync-jobs").json()
     assert {j["status"] for j in journal["items"]} == {"SUCCESS", "FAILED"}
     OAS30Validator(_schema("get", "200")).validate(journal)
 

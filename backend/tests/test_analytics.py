@@ -135,13 +135,13 @@ def test_cutoff_is_60th_course_day():
 # --- Один код для обучения и сервиса -------------------------------------------------------------
 
 @pytest.fixture
-def synced(client, db):
+def synced(admin_client, db):
     """Мини-набор загружен в БД синхронизацией этапа 2 целиком (дата симуляции — день 30)."""
     import_contingent(db, FIXTURE_DIR, PRESENTATIONS, date(2026, 11, 30))
     app.dependency_overrides[get_connector] = lambda: OuladConnector(FIXTURE_DIR, PRESENTATIONS, STARTS)
     app.dependency_overrides[get_simulation_date] = lambda: START + timedelta(days=30)
     app.dependency_overrides[get_session_factory] = lambda: (lambda: nullcontext(db))
-    assert client.post(f"{API}/sync-jobs", json={"lms_source": "oulad"}).status_code == 202
+    assert admin_client.post(f"{API}/sync-jobs", json={"lms_source": "oulad"}).status_code == 202
     return db
 
 

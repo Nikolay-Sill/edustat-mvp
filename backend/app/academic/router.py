@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.academic import models, schemas
-from app.auth.access import CurrentStaff, assignments, check_access
+from app.auth.access import AcademicStaff, CurrentStaff, assignments, check_access
 from app.core.db import get_db
 from app.core.errors import ProblemException
 from app.core.pagination import Page, PageParams, page_params, paginate
@@ -39,7 +39,7 @@ def list_groups(db: DbSession, staff: CurrentStaff, paging: Paging,
 @router.get("/students", response_model=Page[schemas.Student], response_model_exclude_none=True,
             operation_id="listStudents", summary="Список студентов с фильтрами",
             responses=PROBLEM_RESPONSES(400, 401, 403))
-def list_students(db: DbSession, staff: CurrentStaff, paging: Paging,
+def list_students(db: DbSession, staff: AcademicStaff, paging: Paging,
                   group_id: Annotated[int | None, Query()] = None) -> Page[schemas.Student]:
     student = models.Student
     stmt = select(student).order_by(student.full_name, student.student_id)
@@ -56,7 +56,7 @@ def list_students(db: DbSession, staff: CurrentStaff, paging: Paging,
 @router.get("/students/{student_id}", response_model=schemas.Student, response_model_exclude_none=True,
             operation_id="getStudent", summary="Карточка студента",
             responses=PROBLEM_RESPONSES(400, 401, 403, 404))
-def get_student(student_id: int, db: DbSession, staff: CurrentStaff) -> schemas.Student:
+def get_student(student_id: int, db: DbSession, staff: AcademicStaff) -> schemas.Student:
     student = db.get(models.Student, student_id)
     if student is None:
         raise ProblemException(404, f"Студент с id={student_id} не найден", "Not Found")

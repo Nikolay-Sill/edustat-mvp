@@ -60,7 +60,7 @@ def test_protected_routes(anonymous, accounts, db):
                 assert not operation.get("security")
                 continue
             assert operation["security"] == [{"bearerAuth": []}]
-            url = path.format(group_id=1, student_id=1)
+            url = path.format(group_id=1, student_id=1, risk_case_id=1, notification_id=1)
             assert anonymous.request(method, url, json={}).status_code == 401
     user_id = db.scalar(select(AppUser.user_id).filter_by(login="orlov"))
     past = datetime.now(UTC) - timedelta(hours=1)
@@ -156,17 +156,21 @@ def test_filter_and_sort(anonymous, accounts, sample):
         assert anonymous.get(f"{RISK}?{query}").status_code == 400
 
 
-def test_linked_case(client, db, sample):
+def test_linked_case(anonymous, accounts, db, sample):
     """FR-12: оценка и идентификатор случая относятся к последнему прогнозу пары."""
     prediction = db.scalar(select(Prediction).filter_by(student_id=sample[5]))
     prediction.predicted_grade = 2.8
     staff = db.scalar(select(AppUser.staff_id).filter_by(login="smirnov"))
     case = db.scalar(text("""
-        INSERT INTO analytics.risk_case (prediction_id, staff_id)
-        VALUES (:prediction, :staff) RETURNING risk_case_id
+        INSERT INTO analytics.risk_case (prediction_id, staff_id, student_id, subject_id)
+        SELECT prediction_id, :staff, student_id, subject_id FROM analytics.prediction
+        WHERE prediction_id = :prediction RETURNING risk_case_id
     """), {"prediction": prediction.prediction_id, "staff": staff})
     db.flush()
-    rows = client.get(RISK).json()["items"]
+    sign_in(anonymous, accounts, "volkov")
+    assert all(not row.get("risk_case_id") for row in anonymous.get(RISK).json()["items"])
+    sign_in(anonymous, accounts, "smirnov")
+    rows = anonymous.get(RISK).json()["items"]
     assert [row["student_id"] for row in rows if row.get("risk_case_id") == case] == [sample[5]]
     assert next(row for row in rows if row["student_id"] == sample[5])["predicted_grade"] == 2.8
 
@@ -182,4 +186,4 @@ def test_roles(anonymous, accounts, sample):
         assert anonymous.post(API + "/predictions/recalculate", json={}).status_code == 403
     sign_in(anonymous, accounts, "orlov")
     assert anonymous.get(API + "/sync-jobs").status_code == 200
-    assert anonymous.get(RISK).json()["total_elements"] == 4
+    assert anonymous.get(RISK).status_code == 403

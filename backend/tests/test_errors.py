@@ -16,9 +16,9 @@ API = "/api/v1"
     f"{API}/students?page=abc",
     f"{API}/students/abc",
 ])
-def test_invalid_params_return_400_problem(client, url):
+def test_invalid_params_return_400_problem(dean_client, url):
     """FR-05: неверные параметры — 400 (не 422 FastAPI) в формате RFC 7807."""
-    response = client.get(url)
+    response = dean_client.get(url)
 
     assert response.status_code == 400
     assert response.headers["content-type"] == "application/problem+json"
@@ -28,9 +28,9 @@ def test_invalid_params_return_400_problem(client, url):
     assert body["detail"]
 
 
-def test_problem_has_trace_id_and_instance(client):
+def test_problem_has_trace_id_and_instance(dean_client):
     """FR-05: trace_id в теле ошибки совпадает с заголовком X-Trace-Id, instance — путь запроса."""
-    response = client.get(f"{API}/groups?page=0")
+    response = dean_client.get(f"{API}/groups?page=0")
 
     body = response.json()
     assert body["trace_id"] == response.headers["X-Trace-Id"]
@@ -38,14 +38,14 @@ def test_problem_has_trace_id_and_instance(client):
     assert body["instance"] == f"{API}/groups"
 
 
-def test_successful_response_has_trace_header(client):
+def test_successful_response_has_trace_header(dean_client):
     """FR-05: trace_id есть и в успешных ответах — для поиска запроса в логах."""
-    assert client.get(f"{API}/groups").headers["X-Trace-Id"]
+    assert dean_client.get(f"{API}/groups").headers["X-Trace-Id"]
 
 
-def test_unknown_path_returns_404_problem(client):
+def test_unknown_path_returns_404_problem(dean_client):
     """FR-05: несуществующий путь — 404 в формате RFC 7807."""
-    response = client.get(f"{API}/no-such-path")
+    response = dean_client.get(f"{API}/no-such-path")
 
     assert response.status_code == 404
     assert response.headers["content-type"] == "application/problem+json"

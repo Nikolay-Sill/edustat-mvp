@@ -65,32 +65,32 @@ def test_swagger_schema_names_match_spec():
 
 
 @pytest.mark.parametrize("path", ["/groups", "/students", "/subjects"])
-def test_list_responses_match_spec(client, seeded, path):
+def test_list_responses_match_spec(dean_client, seeded, path):
     """FR-05: ответы списков соответствуют схемам Group/Student/Subject и PageMeta."""
-    response = client.get(API + path)
+    response = dean_client.get(API + path)
 
     assert response.status_code == 200
     assert response.json()["items"], "проверка по пустому списку ничего не доказывает"
     assert_matches(response.json(), response_schema(path, "200"))
 
 
-def test_student_card_matches_spec(client, db, seeded):
+def test_student_card_matches_spec(dean_client, db, seeded):
     """FR-05: карточка студента соответствует схеме Student — и с датой рождения, и без неё."""
     schema = response_schema("/students/{student_id}", "200")
     with_birth = db.scalars(select(Student).where(Student.birth_date.is_not(None))).first()
     without_birth = db.scalars(select(Student).where(Student.birth_date.is_(None))).first()
 
     for student in (with_birth, without_birth):
-        assert_matches(client.get(f"{API}/students/{student.student_id}").json(), schema)
+        assert_matches(dean_client.get(f"{API}/students/{student.student_id}").json(), schema)
 
 
 @pytest.mark.parametrize(("url", "path", "status"), [
     (f"{API}/students/999999", "/students/{student_id}", "404"),
     (f"{API}/students?page=0", "/students", "400"),
 ])
-def test_errors_match_problem_schema(client, url, path, status):
+def test_errors_match_problem_schema(dean_client, url, path, status):
     """FR-05: ошибки соответствуют схеме Problem (RFC 7807) и media type application/problem+json."""
-    response = client.get(url)
+    response = dean_client.get(url)
 
     assert str(response.status_code) == status
     assert_matches(response.json(), response_schema(path, status, "application/problem+json"))
