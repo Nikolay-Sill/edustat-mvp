@@ -61,6 +61,21 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentStaff
+      summary: Сотрудник и доступные разделы
+      description: Права для навигации. Роль и доступ к каждому объекту повторно проверяются сервером.
+      x-roles: [TEACHER, DEAN_OFFICE, ADMIN]
+      responses:
+        '200':
+          description: Профиль текущего сотрудника
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /groups:
     get:
       tags: [Academic]
@@ -394,7 +409,7 @@ paths:
     get:
       tags: [RiskCases]
       summary: Случаи риска, закреплённые за пользователем
-      description: TEACHER видит свои случаи, DEAN_OFFICE — случаи в статусе ESCALATED.
+      description: TEACHER видит свои случаи по действующим закреплениям. DEAN_OFFICE видит ESCALATED и только для чтения RESOLVED с заполненным dean_decision.
       operationId: listRiskCases
       x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
@@ -416,6 +431,7 @@ paths:
                       items:
                         type: array
                         items: { $ref: '#/components/schemas/RiskCase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -424,7 +440,7 @@ paths:
       tags: [RiskCases]
       operationId: getRiskCase
       summary: Карточка случая риска с доступными переходами
-      description: TEACHER видит свои случаи по действующим закреплениям, DEAN_OFFICE — только ESCALATED.
+      description: TEACHER видит свои случаи по действующим закреплениям. DEAN_OFFICE видит ESCALATED и только для чтения RESOLVED с заполненным dean_decision.
       x-roles: [TEACHER, DEAN_OFFICE]
       parameters:
         - name: risk_case_id
@@ -719,6 +735,24 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    StaffProfile:
+      type: object
+      required: [staff_id, full_name, role, permissions, case_statuses]
+      properties:
+        staff_id: { type: integer }
+        full_name: { type: string }
+        role: { type: string, enum: [TEACHER, DEAN_OFFICE, ADMIN] }
+        case_statuses:
+          type: array
+          description: Статусы для фильтра списка случаев. Деканату доступны ESCALATED и RESOLVED.
+          items: { $ref: '#/components/schemas/RiskCaseStatus' }
+        permissions:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum: [students.read, risk_groups.read, risk_cases.read, metrics.read, reports.create, notifications.read, sync.read, sync.create, predictions.recalculate]
+
     LoginRequest:
       type: object
       required: [login, password]
@@ -894,11 +928,14 @@ components:
 
     RiskCase:
       type: object
-      required: [risk_case_id, prediction_id, student_id, status, created_at]
+      required: [risk_case_id, prediction_id, student_id, full_name, group_name, subject_name, status, created_at, allowed_transitions]
       properties:
         risk_case_id: { type: integer, format: int64 }
         prediction_id: { type: integer, format: int64 }
         student_id: { type: integer }
+        full_name: { type: string }
+        group_name: { type: string }
+        subject_name: { type: string }
         subject_id: { type: integer }
         staff_id: { type: integer }
         status: { $ref: '#/components/schemas/RiskCaseStatus' }
@@ -922,13 +959,19 @@ components:
 
     ReportRequest:
       type: object
+      description: |
+        RISK_SUMMARY — сводка рисков и последние прогнозы по парам за период.
+        GROUP_PERFORMANCE — сводка, успеваемость студентов, недельная динамика с графиками
+        и результаты контроля. Без периода — восемь недель до даты симуляции включительно.
+        Дата начала после даты симуляции для GROUP_PERFORMANCE даёт 400.
+        Активность за семь дней до конца среза, риск по последнему доступному прогнозу.
       required: [report_type, format]
       properties:
         report_type: { type: string, enum: [RISK_SUMMARY, GROUP_PERFORMANCE] }
         format: { type: string, enum: [XLSX] }
         filters:
           type: object
-          description: Даты включительно по UTC. Для сводки — даты прогнозов, для успеваемости — оценки и действия до даты симуляции. Без фильтров берутся все доступные данные.
+          description: Даты включительно по UTC. Для сводки — даты прогнозов, для успеваемости — оценки и действия до даты симуляции. Без ограничений по группам и дисциплинам берутся все доступные пары.
           additionalProperties: false
           properties:
             group_ids:

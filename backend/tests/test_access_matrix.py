@@ -13,6 +13,7 @@ ACADEMIC = ("TEACHER", "DEAN_OFFICE")
 ADMIN = ("ADMIN",)
 ALL = (*ACADEMIC, "ADMIN")
 MATRIX = {
+    "GET /auth/me": ALL,
     "GET /groups": ALL,
     "GET /subjects": ALL,
     "GET /students": ACADEMIC,

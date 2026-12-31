@@ -29,7 +29,20 @@ export type Notice = {
   is_read: boolean
   created_at: string
 }
+export type Profile = {
+  staff_id: number
+  full_name: string
+  role: 'TEACHER' | 'DEAN_OFFICE' | 'ADMIN'
+  permissions: string[]
+  case_statuses: string[]
+}
+export function useProfile() {
+  return useData<Profile>('/auth/me', {}, true, 60000)
+}
 export type Case = {
+  full_name: string
+  group_name: string
+  subject_name: string
   risk_case_id: number
   student_id: number
   subject_id: number

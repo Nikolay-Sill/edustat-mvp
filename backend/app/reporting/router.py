@@ -26,6 +26,9 @@ LOCATION = {"headers": {"Location": {"schema": {"type": "string"}}}}
 def create_report(body: ReportRequest, background: BackgroundTasks, db: DbSession, staff: AcademicStaff,
                   factory: Annotated[SessionFactory, Depends(get_session_factory)],
                   response: Response) -> Report:
+    start = body.filters.date_from
+    if body.report_type == "GROUP_PERFORMANCE" and start and start > get_settings().simulation_date:
+        raise ProblemException(400, f"Начало периода позже даты среза {get_settings().simulation_date}")
     job = Job(staff_id=staff.staff_id, report_type=body.report_type,
               filters=snapshot(db, staff, body.filters))
     db.add(job)

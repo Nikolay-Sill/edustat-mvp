@@ -86,6 +86,7 @@ def create_app() -> FastAPI:
 # Публичный вход не требует роли. Остальные операции перечислены явно.
 OPERATION_ROLES = {
     "login": (),
+    "getCurrentStaff": STAFF_ROLES,
     "listGroups": STAFF_ROLES,
     "listSubjects": STAFF_ROLES,
     "listStudents": ACADEMIC_ROLES,

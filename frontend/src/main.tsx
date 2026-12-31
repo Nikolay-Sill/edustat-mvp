@@ -11,9 +11,14 @@ import {
   LogoutOutlined,
   UserOutlined,
   LockOutlined,
+  FolderOpenOutlined,
+  ControlOutlined,
+  HistoryOutlined,
+  SyncOutlined,
+  CalculatorOutlined,
 } from '@ant-design/icons'
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query'
-import { api, useNotices } from './api'
+import { api, useNotices, useProfile } from './api'
 import { Feedback } from './common'
 
 import mark from '../mark.svg'
@@ -21,6 +26,8 @@ import './style.css'
 
 const Risks = lazy(() => import('./Risks').then((m) => ({ default: m.Risks })))
 const StudentSearch = lazy(() => import('./Risks').then((m) => ({ default: m.StudentSearch })))
+const Admin = lazy(() => import('./Admin'))
+const CaseList = lazy(() => import('./Cases').then((m) => ({ default: m.CaseList })))
 const CaseCard = lazy(() => import('./Cases').then((m) => ({ default: m.CaseCard })))
 const Notices = lazy(() => import('./Cases').then((m) => ({ default: m.Notices })))
 const ReportPage = lazy(() => import('./Reports').then((m) => ({ default: m.ReportPage })))
@@ -70,41 +77,117 @@ function Login({ done }: { done: (name: string) => void }) {
     </div>
   )
 }
-function Shell({ user, logout }: { user: string; logout: () => void }) {
+function Shell({ logout }: { logout: () => void }) {
+  const profile = useProfile()
   const notifications = useNotices(true)
   const path = useLocation().pathname
+  if (!profile.data || profile.error)
+    return (
+      <main>
+        <Feedback loading={profile.isLoading} error={profile.error} />
+        {profile.error && (
+          <div className="row">
+            <Button onClick={() => profile.refetch()}>Повторить</Button>
+            <Button onClick={logout}>Выйти</Button>
+          </div>
+        )}
+      </main>
+    )
+  const { permissions, full_name, case_statuses, role } = profile.data
+  const menu = [
+    {
+      to: '/risk-groups',
+      label: 'Группа риска',
+      icon: <TeamOutlined />,
+      permission: 'risk_groups.read',
+      element: <Risks />,
+    },
+    {
+      to: '/risk-cases',
+      label: 'Случаи риска',
+      icon: <FolderOpenOutlined />,
+      permission: 'risk_cases.read',
+      element: <CaseList filterStatuses={case_statuses} />,
+    },
+    {
+      to: '/groups',
+      label: 'Дашборд',
+      icon: <BarChartOutlined />,
+      permission: 'metrics.read',
+      element: <Dashboard />,
+    },
+    {
+      to: '/admin',
+      label: 'Управление',
+      icon: <ControlOutlined />,
+      permission: 'sync.read',
+      element: <Admin section="overview" permissions={permissions} />,
+    },
+    {
+      to: '/admin/sync',
+      label: 'Синхронизация',
+      icon: <SyncOutlined />,
+      permission: 'sync.create',
+      element: <Admin section="sync" permissions={permissions} />,
+    },
+    {
+      to: '/admin/history',
+      label: 'Журнал',
+      icon: <HistoryOutlined />,
+      permission: 'sync.read',
+      element: <Admin section="history" permissions={permissions} />,
+    },
+    {
+      to: '/admin/recalculate',
+      label: 'Пересчёт',
+      icon: <CalculatorOutlined />,
+      permission: 'predictions.recalculate',
+      element: <Admin section="recalculate" permissions={permissions} />,
+    },
+    {
+      to: '/notifications',
+      label: 'Уведомления',
+      icon: <BellOutlined />,
+      permission: 'notifications.read',
+      element: <Notices />,
+    },
+  ].filter((item) => permissions.includes(item.permission))
+  const roleName = { TEACHER: 'Преподаватель', DEAN_OFFICE: 'Деканат', ADMIN: 'Администратор' }[role]
   return (
     <div className="shell">
       <aside>
         <Brand />
         <nav>
-          <NavLink
-            to="/risk-groups"
-            className={({ isActive }) => (isActive || path.startsWith('/risk-cases/') ? 'active' : '')}
-          >
-            <TeamOutlined />
-            Группа риска
-          </NavLink>
-          <NavLink to="/groups" aria-label="Дашборд" className={({ isActive }) => (isActive ? 'active' : '')}>
-            <BarChartOutlined />
-            Дашборд
-          </NavLink>
-          <NavLink to="/notifications" aria-label="Уведомления">
-            <BellOutlined />
-            Уведомления <Badge color="#008578" count={notifications.data?.items.length} />
-          </NavLink>
+          {menu.map((item) => (
+            <NavLink key={item.to} to={item.to} end={item.to === '/admin'} aria-label={item.label}>
+              {item.icon}
+              {item.label}
+              {item.to === '/notifications' && (
+                <Badge color="#008578" count={notifications.data?.items.length} />
+              )}
+            </NavLink>
+          ))}
         </nav>
         <div className="user">
-          <span>{user.slice(0, 1).toUpperCase()}</span>
-          <strong>{user}</strong>
+          <span>{full_name.slice(0, 1)}</span>
+          <div title={full_name}>
+            <strong>{full_name}</strong>
+            <small>{roleName}</small>
+          </div>
           <Button type="text" title="Выйти" aria-label="Выйти" icon={<LogoutOutlined />} onClick={logout} />
         </div>
       </aside>
       <div className="content">
         <header>
-          <Suspense fallback={null}>
-            <StudentSearch />
-          </Suspense>
+          {permissions.includes('students.read') ? (
+            <Suspense fallback={null}>
+              <StudentSearch />
+            </Suspense>
+          ) : (
+            <strong>
+              {roleName} · {full_name}
+            </strong>
+          )}
           <NavLink to="/notifications" aria-label="Открыть уведомления">
             <Badge dot={!!notifications.data?.items.length}>
               <BellOutlined />
@@ -114,13 +197,19 @@ function Shell({ user, logout }: { user: string; logout: () => void }) {
         <main>
           <Suspense fallback={<Feedback loading />}>
             <Routes>
-              <Route path="/risk-groups" element={<Risks />} />
-              <Route path="/groups" element={<Dashboard />} />
-              <Route path="/groups/:id/dashboard" element={<Dashboard />} />
-              <Route path="/risk-cases/:id" element={<CaseCard key={path} />} />
-              <Route path="/notifications" element={<Notices />} />
-              <Route path="/reports/:id" element={<ReportPage />} />
-              <Route path="*" element={<Navigate to="/risk-groups" replace />} />
+              {menu.map((item) => (
+                <Route key={item.to} path={item.to} element={item.element} />
+              ))}
+              {permissions.includes('metrics.read') && (
+                <Route path="/groups/:id/dashboard" element={<Dashboard />} />
+              )}
+              {permissions.includes('risk_cases.read') && (
+                <Route path="/risk-cases/:id" element={<CaseCard key={path} />} />
+              )}
+              {permissions.includes('reports.create') && (
+                <Route path="/reports/:id" element={<ReportPage />} />
+              )}
+              <Route path="*" element={<Navigate to={menu[0].to} replace />} />
             </Routes>
           </Suspense>
         </main>
@@ -149,13 +238,12 @@ function Session() {
       <Login
         done={(name) => {
           setUser(name)
-          navigate(location.state?.from || '/risk-groups', { replace: true })
+          navigate(location.state?.from || '/', { replace: true })
         }}
       />
     )
   return (
     <Shell
-      user={user}
       logout={() => {
         window.dispatchEvent(new Event('expired'))
         navigate('/login', { replace: true })

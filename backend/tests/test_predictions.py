@@ -16,7 +16,6 @@ from contextlib import nullcontext
 import numpy as np
 import pandas as pd
 import pytest
-from catboost import CatBoostClassifier
 from openapi_schema_validator import OAS30Validator
 from sqlalchemy import select, text
 
@@ -33,6 +32,7 @@ from app.integration.models import SUCCESS, SyncJob
 from app.integration.router import get_connector, get_simulation_date
 from app.main import app
 from scripts.import_contingent import import_contingent
+from tests.model_fixture import train_test_model
 from tests.test_analytics import inputs
 from tests.test_contract import _inline_refs, assert_matches, response_schema, spec
 from tests.test_integration import API, FIXTURE_DIR, PRESENTATIONS, STARTS, day
@@ -44,19 +44,8 @@ ANALYTICS_LOGGER = "edustat.analytics"
 
 @pytest.fixture(scope="session")
 def model_dir(tmp_path_factory):
-    """Маленькая модель на синтетических признаках: риск растёт с пропусками и падает с активностью."""
-    rng = np.random.default_rng(7)
-    n = 400
-    x = pd.DataFrame(rng.uniform(0, 1, (n, len(FEATURES))), columns=FEATURES)
-    x["missed_assignments"] = rng.integers(0, 3, n)
-    x["actions_14d"] = rng.integers(0, 30, n)
-    x["avg_score_pct"] = rng.uniform(0, 100, n)
-    logit = 1.5 * x["missed_assignments"] - 0.15 * x["actions_14d"] - 0.02 * (x["avg_score_pct"] - 50)
-    y = (rng.uniform(0, 1, n) < 1 / (1 + np.exp(-logit))).astype(int)
-    model = CatBoostClassifier(iterations=30, depth=3, verbose=False, random_seed=7)
-    model.fit(x, y)
     path = tmp_path_factory.mktemp("models")
-    model.save_model(str(path / "catboost-9.9.cbm"))
+    train_test_model(path)
     return path
 
 

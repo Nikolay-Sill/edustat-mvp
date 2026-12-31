@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { Button, DatePicker, Form, Modal, Select, Spin } from 'antd'
 import { FileExcelOutlined, DownloadOutlined, CheckCircleFilled } from '@ant-design/icons'
-import { api, dateText, request, type Filters, type Report, useGroups, useSubjects } from './api'
+import { api, dateText, request, type Filters, type Report, useProfile, useGroups, useSubjects } from './api'
 import { Feedback } from './common'
 
 const titles: Record<string, string> = {
@@ -17,11 +17,12 @@ type Order = {
   period?: { format: (s: string) => string }[]
 }
 
-export function OrderReport({
-  group_id,
-  subject_id,
-  performance = false,
-}: Filters & { performance?: boolean }) {
+export function OrderReport(props: Filters & { performance?: boolean }) {
+  const profile = useProfile()
+  return profile.data?.permissions.includes('reports.create') ? <OrderModal {...props} /> : null
+}
+
+function OrderModal({ group_id, subject_id, performance = false }: Filters & { performance?: boolean }) {
   const [open, setOpen] = useState(false)
   const groups = useGroups(),
     subjects = useSubjects()
@@ -105,7 +106,7 @@ export function OrderReport({
                   extra={
                     getFieldValue('report_type') === 'RISK_SUMMARY'
                       ? 'Без периода берутся последние прогнозы за всё время.'
-                      : 'По умолчанию за восемь недель до даты среза.'
+                      : 'По умолчанию за восемь недель до даты среза. В файле будут сводка, показатели студентов, графики и результаты контроля.'
                   }
                 >
                   <DatePicker.RangePicker style={{ width: '100%' }} format="DD.MM.YYYY" />
@@ -190,7 +191,6 @@ export function ReportPage() {
       <Link to="/notifications">← Уведомления</Link>
       <div className="title">
         <h1>Отчёт Excel</h1>
-        <OrderReport />
       </div>
       <section className="panel">
         <Progress id={id!} />

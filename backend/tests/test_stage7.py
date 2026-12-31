@@ -12,7 +12,7 @@ from sqlalchemy import delete, select, text
 from app.academic.models import StaffSubject, Student, StudyGroup, Subject
 from app.analytics.models import Prediction
 from app.core.config import get_settings
-from app.integration.models import Activity, ExamResult, SyncJob
+from app.integration.models import Activity, Assessment, ExamResult, SyncJob
 from app.main import app
 from app.reporting import service
 from app.reporting.models import Job
@@ -20,6 +20,26 @@ from tests.test_contract import API, assert_matches, response_schema
 
 REPORTS = API + "/reports"
 ORDER = {"report_type": "RISK_SUMMARY", "format": "XLSX"}
+
+
+def test_profile(teacher_client, dean_client, admin_client):
+    """FR-23, FR-24: доступные разделы и статусы для всех трёх ролей по контракту."""
+    academic = {"students.read", "risk_groups.read", "risk_cases.read", "metrics.read", "reports.create"}
+    admin = {"sync.read", "sync.create", "predictions.recalculate"}
+    archive = {"ESCALATED", "RESOLVED"}
+    for client, role, allowed, statuses in [
+        (teacher_client, "TEACHER", academic, archive | {"NEW", "IN_PROGRESS", "FALSE_POSITIVE"}),
+        (dean_client, "DEAN_OFFICE", academic, archive),
+        (admin_client, "ADMIN", admin, set()),
+    ]:
+        response = client.get(API + "/auth/me")
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        profile = response.json()
+        assert_matches(profile, response_schema("/auth/me", "200"))
+        assert profile["role"] == role and profile["full_name"]
+        assert set(profile["permissions"]) == allowed | {"notifications.read"}
+        assert set(profile["case_statuses"]) == statuses
+        assert set(profile) == {"staff_id", "full_name", "role", "permissions", "case_statuses"}
 
 
 def test_search(db, teacher_client, dean_client, admin_client):
@@ -54,6 +74,42 @@ def test_card(teacher_client, dean_client, objects):
     assert dean_client.get(url).json()["allowed_transitions"] == ["RESOLVED"]
 
 
+def test_dean_archive(teacher_client, dean_client, objects):
+    """FR-16, FR-21, FR-24: единая видимость решения в списке, карточке, группе риска и XLSX."""
+    _, case = objects
+    url = f"{API}/risk-cases/{case.risk_case_id}"
+    assert teacher_client.patch(url, json={"status": "IN_PROGRESS"}).status_code == 200
+
+    def check_archive(visible):
+        items = dean_client.get(API + "/risk-cases?status=RESOLVED").json()["items"]
+        assert [x["risk_case_id"] for x in items] == ([case.risk_case_id] if visible else [])
+        assert dean_client.get(url).status_code == (200 if visible else 403)
+        risk = dean_client.get(API + "/risk-groups").json()["items"][0]
+        assert risk.get("risk_case_id") == (case.risk_case_id if visible else None)
+        location = dean_client.post(REPORTS, json=ORDER).headers["location"]
+        book = load_workbook(BytesIO(dean_client.get(location + "/file").content))
+        assert book["Студенты"]["H2"].value == ("RESOLVED" if visible else None)
+
+    check_archive(False)
+    teacher_client.patch(url, json={"status": "ESCALATED", "comment": "Помощь"})
+    decision = {"status": "RESOLVED", "comment": "Пересдача"}
+    assert dean_client.patch(url, json=decision).status_code == 200
+    check_archive(True)
+    assert dean_client.get(url).json()["allowed_transitions"] == []
+    assert dean_client.patch(url, json=decision).status_code == 403
+
+
+def test_teacher_closed_case(teacher_client, dean_client, objects):
+    """FR-16, FR-24: случай, решённый без эскалации, в архив деканата не попадает."""
+    _, case = objects
+    url = f"{API}/risk-cases/{case.risk_case_id}"
+    for status in ("IN_PROGRESS", "RESOLVED"):
+        assert teacher_client.patch(url, json={"status": status}).status_code == 200
+    assert dean_client.get(url).status_code == 403
+    assert not dean_client.get(API + "/risk-cases?status=RESOLVED").json()["items"]
+    assert "risk_case_id" not in dean_client.get(API + "/risk-groups").json()["items"][0]
+
+
 def test_weekly_metrics(teacher_client, dean_client, db, objects):
     """FR-18, FR-21: срез, нулевые недели, дисциплины, среднее с учётом неактивных."""
     group, case = objects
@@ -81,7 +137,7 @@ def test_weekly_metrics(teacher_client, dean_client, db, objects):
         "avg_score_pct"] == 70
     order = dict(ORDER, report_type="GROUP_PERFORMANCE", filters={"group_ids": [group]})
     location = teacher_client.post(REPORTS, json=order).headers["location"]
-    sheet = load_workbook(BytesIO(teacher_client.get(location + "/file").content))["Успеваемость"]
+    sheet = load_workbook(BytesIO(teacher_client.get(location + "/file").content))["Динамика"]
     assert list(sheet.values)[-1][-2:] == (14, 2)
     db.add(StudyGroup(group_name="Пустая", course=1, specialization="Тест"))
     db.flush()
@@ -89,6 +145,47 @@ def test_weekly_metrics(teacher_client, dean_client, db, objects):
     result = dean_client.get(f"{API}/groups/{empty}/metrics").json()
     assert result["students_total"] == 0
     assert all(row["avg_actions_per_student"] == 0 for row in result["weekly_metrics"])
+
+
+def test_performance_workbook(teacher_client, db, objects):
+    """FR-06, FR-18, FR-21, FR-24: четыре листа, досрочная сдача, период, область преподавателя."""
+    group, case = objects
+    day = datetime.combine(get_settings().simulation_date, datetime.min.time(), UTC)
+    job = SyncJob(lms_source="demo", status="SUCCESS")
+    db.add(job)
+    db.flush()
+    plan = [Assessment(subject_id=case.subject_id, sync_job_id=job.sync_job_id, lms_assessment_id=str(i),
+                       assessment_type="TEST", due_at=day, weight=10) for i in range(2)]
+    db.add_all(plan)
+    db.flush()
+    other = db.scalar(select(Subject.subject_id).where(Subject.subject_id != case.subject_id))
+    for i, (subject, offset, points) in enumerate([(case.subject_id, -12, 10), (case.subject_id, 0, 40),
+                                                   (case.subject_id, 1, 50), (other, 0, 30)]):
+        params = dict(student_id=case.student_id, subject_id=subject, sync_job_id=job.sync_job_id,
+                      lms_record_id=str(i))
+        when = day + timedelta(days=offset)
+        db.add(ExamResult(**params, exam_date=when, score=points, max_score=50, exam_type="TEST",
+                          assessment_id=plan[0].assessment_id if i == 0 else None))
+        db.add(Activity(**params, occurred_at=when, action_count=14, activity_type="LOGIN"))
+    db.flush()
+    start = (day.date() - timedelta(days=6)).isoformat()
+    order = dict(ORDER, report_type="GROUP_PERFORMANCE", filters={"group_ids": [group], "date_from": start})
+    location = teacher_client.post(REPORTS, json=order).headers["location"]
+    book = load_workbook(BytesIO(teacher_client.get(location + "/file").content))
+    assert book.sheetnames == ["Сводка", "Успеваемость студентов", "Динамика", "Результаты контроля"]
+    assert list(book["Сводка"].values)[-1][1:] == (7, 80, 7.1, 2, 0, 0, 1, 6)
+    name = db.get(Student, case.student_id).full_name
+    subject = db.get(Subject, case.subject_id).subject_name
+    rows = list(book["Успеваемость студентов"].values)[1:]
+    assert len(rows) == 7
+    assert [r[2:] for r in rows if r[1] == name] == [(subject, 80, 50, 1, 14, "HIGH")]
+    assert all(r[3:] == (None, 0, 2, 0, "Нет прогноза") for r in rows if r[1] != name)
+    assert len(book["Динамика"]._charts) == 2
+    assert list(book["Динамика"].values)[-1][-2:] == (80, 2)
+    assert [r[1:] for r in list(book["Результаты контроля"].values)[1:]] == [
+        (name, subject, day.replace(tzinfo=None), "Тест", 40, 50, 80)]
+    order["filters"]["date_from"] = (day.date() + timedelta(days=1)).isoformat()
+    assert teacher_client.post(REPORTS, json=order).status_code == 400
 
 
 def test_accepted_before_generation(dean_client, monkeypatch):

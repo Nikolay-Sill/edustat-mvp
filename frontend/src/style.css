@@ -570,3 +570,72 @@ a + .title {
     display: none;
   }
 }
+
+.user > div {
+  min-width: 0;
+}
+.user strong {
+  display: block;
+}
+.status.RESOLVED,
+.status.SUCCESS {
+  background: #e2f5ef;
+  color: #07695d;
+}
+.status.ESCALATED,
+.status.FAILED {
+  background: #ffedf1;
+  color: #ac2840;
+}
+.status.IN_PROGRESS {
+  background: #fff3dc;
+  color: #88520b;
+}
+.status.FALSE_POSITIVE {
+  background: #eff1f4;
+  color: #536379;
+}
+.tasks {
+  align-items: stretch;
+}
+.taskSingle {
+  max-width: 680px;
+}
+.adminTask {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.adminTask h2 .anticon,
+.journalHeader h2 .anticon {
+  color: var(--accent);
+  margin-right: 5px;
+}
+.adminTask > button {
+  margin-top: auto;
+  align-self: start;
+}
+.adminTask > p,
+.adminTask .ant-alert {
+  margin: 0;
+}
+.adminTask code {
+  overflow-wrap: anywhere;
+}
+.scope,
+.lastJob {
+  display: grid;
+  gap: 12px;
+}
+.lastJob {
+  background: #f4f7fa;
+  padding: 16px;
+  border-radius: 12px;
+  gap: 6px;
+}
+.scope .ant-select {
+  width: 100%;
+}
+.journalHeader {
+  margin: 28px 0 16px;
+}
