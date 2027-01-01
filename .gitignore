@@ -15,8 +15,10 @@ reports_out/
 .pytest_cache/
 .ruff_cache/
 
-# Личные настройки Claude Code
-.claude/settings.local.json
+# Локальные инструкции и настройки
+CLAUDE.md
+AGENTS.md
+.claude/
 
 # Служебные файлы CatBoost при обучении
 catboost_info/
