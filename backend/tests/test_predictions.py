@@ -235,7 +235,7 @@ def test_prediction_history_with_model_version(admin_client, dean_client, db, ac
 # --- Раздел 4.5: состояние «Ошибка расчёта» --------------------------------------------------------
 
 def test_too_little_data_logs_reason(admin_client, dean_client, db, lms, active_model, caplog):
-    """Раздел 4.5, Рисунок 4.9: на 5-й день у курса ещё нет заданий со сроком — данных мало.
+    """FR-07. Раздел 4.5, Рисунок 4.9: на 5-й день у курса ещё нет заданий со сроком — данных мало.
     Прогноз не сохраняется и не показывается, причина пишется в лог."""
     lms["simulation_date"] = day(5)
     caplog.set_level(logging.WARNING, logger=ANALYTICS_LOGGER)
@@ -250,7 +250,7 @@ def test_too_little_data_logs_reason(admin_client, dean_client, db, lms, active_
 
 
 def test_course_without_activity_is_insufficient_but_inactive_student_is_not():
-    """Раздел 4.5: «мало данных» — курс без единого действия в LMS или без действий за 14 дней
+    """FR-07. Раздел 4.5: «мало данных» — курс без единого действия в LMS или без действий за 14 дней
     (курс закончился). Студент без действий в идущем курсе получает прогноз: это самый рискованный
     случай, а не нехватка данных."""
     # Дата расчёта — день 30. Курс 10 идёт (действие в день 25), студент 2 в нём не активен;
@@ -265,7 +265,7 @@ def test_course_without_activity_is_insufficient_but_inactive_student_is_not():
 
 
 def test_probability_out_of_range_is_not_saved(admin_client, db, active_model, monkeypatch, caplog):
-    """Раздел 4.5: вероятность вне [0; 1] (или NaN) не проходит проверку — прогноз не сохраняется."""
+    """FR-07. Раздел 4.5: вероятность вне [0; 1] (или NaN) не проходит проверку — прогноз не сохраняется."""
     real_score = prediction.score
 
     def broken_score(active, features):
@@ -371,7 +371,7 @@ def test_prediction_notices(admin_client, dean_client, db, active_model, monkeyp
 
 
 def test_recalculate_rejects_invalid_body(admin_client, lms):
-    """Ошибка в теле запроса — 400 в формате RFC 7807 (как во всём API)."""
+    """FR-07. Ошибка в теле запроса — 400 в формате RFC 7807 (как во всём API)."""
     response = admin_client.post(f"{API}/predictions/recalculate", json={"group_id": "abc"})
     assert response.status_code == 400
     assert response.headers["content-type"] == "application/problem+json"
@@ -391,7 +391,7 @@ def test_predictions_filter_by_subject_and_unknown_student(admin_client, dean_cl
 
 
 def test_group_metrics(admin_client, dean_client, db, active_model):
-    """FR-06, FR-08: показатели группы — число студентов, средний балл (как метрика FR-06)
+    """FR-06, FR-08, FR-18: показатели группы — число студентов, средний балл
     и распределение по уровням по последнему прогнозу."""
     sync(admin_client, db)
     group_id = db.scalar(text("SELECT group_id FROM academic.student WHERE lms_external_id = '1001'"))
@@ -416,7 +416,7 @@ def test_group_metrics(admin_client, dean_client, db, active_model):
 
 
 def test_group_metrics_without_predictions(dean_client, db, lms):
-    """Группа без прогнозов: распределение из нулей, даты расчёта нет."""
+    """FR-18. Группа без прогнозов: распределение из нулей, даты расчёта нет."""
     group_id = db.scalar(text("SELECT min(group_id) FROM academic.study_group"))
     body = dean_client.get(f"{API}/groups/{group_id}/metrics").json()
     assert body["risk_distribution"] == {"LOW": 0, "MEDIUM": 0, "HIGH": 0}
@@ -426,7 +426,7 @@ def test_group_metrics_without_predictions(dean_client, db, lms):
 # --- Контракт: ответы по схемам edustat-openapi.yaml -----------------------------------------------
 
 def test_analytics_operations_match_spec():
-    """Пути, методы и operationId трёх методов этапа 4 совпадают со спецификацией."""
+    """FR-07, FR-10, FR-18. Пути, методы и operationId трёх методов этапа 4 совпадают со спецификацией."""
     ours = app.openapi()["paths"]
     for path, method, operation_id in [
             ("/students/{student_id}/predictions", "get", "listStudentPredictions"),
@@ -438,7 +438,7 @@ def test_analytics_operations_match_spec():
 
 
 def test_analytics_responses_match_spec(admin_client, dean_client, db, active_model):
-    """Ответы трёх методов проходят валидацию схемами Prediction, GroupMetrics и ответом 202."""
+    """FR-07, FR-10, FR-18. Проверка схем Prediction, GroupMetrics и ответа 202 при пересчёте."""
     sync(admin_client, db)
     sid = student_id(db, "1001")
     group_id = db.scalar(text("SELECT group_id FROM academic.student WHERE student_id = :s"), {"s": sid})
