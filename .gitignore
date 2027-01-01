@@ -9,6 +9,7 @@ data/raw/*
 data/interim/
 ml/models/
 reports_out/
+demo_reports/
 .idea/
 .vscode/
 *.egg-info/
